@@ -154,3 +154,7 @@ uv run python tools/browser_check.py URL out.png 'js…'  # drive the UI in head
 `tools/` also holds the scripts used to study the author's MPC archive and tune the finder
 against it (`inventory_samples.py`, `locate_chops.py`, `finder_test.py`, `finder_eval.py`,
 `diagnose_misses.py`).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

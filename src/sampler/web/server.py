@@ -42,7 +42,7 @@ class Config:
 
 
 cfg = Config()
-app = FastAPI(title="chop")
+app = FastAPI(title="chop.ai")
 
 
 # ------------------------------------------------------------------ songs on disk
@@ -354,7 +354,7 @@ def main() -> None:
     url = f"http://127.0.0.1:{args.port}/"
     if not args.no_browser:
         threading.Thread(target=lambda: (time.sleep(1.2), webbrowser.open(url)), daemon=True).start()
-    print(f"chop-ui on {url}  (library: {cfg.library})")
+    print(f"chop.ai on {url}  (library: {cfg.library})")
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
 

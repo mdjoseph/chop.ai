@@ -1,7 +1,23 @@
-# sampler
+# chop.ai
 
 Feed it a song, get back drum breaks, melodies, bass lines and vocal phrases, each cut on the
-bar line and chopped into pieces for the MPC.
+bar line and chopped into pieces for the MPC. There's a command-line tool (`chop`) and a web app
+that runs on your own computer (`chop-ui`).
+
+## Install
+
+Needs Linux, [uv](https://docs.astral.sh/uv/) and ffmpeg (`sudo apt install ffmpeg`).
+
+```
+git clone git@github.com:mdjoseph/chop.ai.git && cd chop.ai
+uv sync                       # Python 3.12 env with CPU-only torch, about 1.5 GB
+uv run chop-ui                # or: uv run chop song.mp3
+```
+
+The first song downloads the separation and beat models once (about 150 MB). Analysing a song
+takes about 3 minutes on a CPU; after that it's cached and opens instantly.
+
+## Command line
 
 ```
 chop ~/Music/sample-test/song.mp3                 # into ~/Music/chops/, chop count set by length
@@ -17,7 +33,7 @@ chop *.mp3                                        # a whole folder
 ~/Music/chops/<song>/
   report.txt                    what was found, where in the song, tempo, key
   brk1 2bar 92bpm mix/
-    <song>-brk1-loop.wav        the whole loop, starts on the downbeat
+    <song>-brk1-loop.wav        the whole loop, starts just ahead of the first hit
     <song>-brk1-8.xpm           MPC drum kit: chops on A01-A08, whole loop on B01
   mel1 2bar 92bpm stem/
   bas1 ...
@@ -93,16 +109,16 @@ uv run python tools/summarise_audio.py study_audio.json
    found up to 10 ms before the cut and never after it, so pads can't click and never start late.
    `--no-zero` keeps the older, lighter snap to the nearest zero crossing. Every slice also ends with a 3 ms fade.
 
-Stems and beat grids are cached in `~/.cache/sampler/` (about 50-100 MB per song, 16-bit FLAC;
-on this machine a link to `C:\chop\cache` on the Windows drive). Separation is seeded, so a
-song always gives the same stems and picks.
+Stems and beat grids are cached in `~/.cache/sampler/` (about 50-100 MB per song, 16-bit FLAC),
 so re-running a song with different settings takes seconds. Delete the folder to reclaim space.
+Separation is seeded, so a song always gives the same stems and picks.
 
 ## Web interface
 
 ```
 chop-ui                                           # opens http://127.0.0.1:8765 in the browser
 chop-ui --library ~/Music/digs --out ~/Music/chops
+chop-ui --port 8800 --no-browser
 ```
 
 Runs on this computer only. The left side is the library (`~/Music/sample-test` by default):
@@ -122,12 +138,17 @@ A song that's been analysed opens instantly.
   A S D F, Q W E R, 1 2 3 4. Space plays the loop, Esc stops, P plays the song.
 - **Keep** (K) puts the sample in the tray at the bottom; **Export kits** writes every kept
   sample, with your chops and tuning, to `~/Music/chops` or a mounted drive (`<drive>/Chops`).
-  Nothing is written to a drive unless you pick it and press Export.
+  Nothing is written to a drive unless you pick it and press Export. The tray is saved in the
+  browser, so it survives reloads and restarts; exporting a sample again replaces its old folder.
+- The page reopens the last song you had open.
 
 ## Dev
 
 ```
-uv sync                                   # Python 3.12 env, CPU-only torch
 uv run python tests/make_test_song.py /tmp/test.wav   # synthetic song with known sections
 uv run python tools/browser_check.py URL out.png 'js…'  # drive the UI in headless Chrome
 ```
+
+`tools/` also holds the scripts used to study the author's MPC archive and tune the finder
+against it (`inventory_samples.py`, `locate_chops.py`, `finder_test.py`, `finder_eval.py`,
+`diagnose_misses.py`).

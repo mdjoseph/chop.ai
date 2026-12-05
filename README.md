@@ -4,6 +4,8 @@ Feed it a song, get back drum breaks, melodies, bass lines and vocal phrases, ea
 bar line and chopped into pieces for the MPC. There's a command-line tool (`chop`) and a web app
 that runs on your own computer (`chop-ui`).
 
+![chop.ai: a song's lanes of found breaks, melody, bass and vocals, a break open in the editor with its chops and MPC pads, and kept samples in the tray](docs/screenshot.png)
+
 ## Install
 
 Needs Linux, [uv](https://docs.astral.sh/uv/) and ffmpeg (`sudo apt install ffmpeg`).

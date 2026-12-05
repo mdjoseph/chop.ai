@@ -158,7 +158,7 @@ def list_songs():
         out.append({"name": name, "folder": "" if p.parent == lib else p.parent.name,
                     "title": title(p.stem), "state": state,
                     "stage": job.get("stage") if job else None, "fraction": job.get("fraction") if job else None})
-    return {"library": str(cfg.library), "songs": out}
+    return {"library": _home_label(cfg.library), "songs": out}
 
 
 @app.post("/api/songs/upload")
@@ -278,10 +278,15 @@ class ExportIn(BaseModel):
     samples: list[SampleIn]
 
 
+def _home_label(p: Path) -> str:
+    """A path as shown in the page: under the home folder it starts with ~."""
+    home, s = str(Path.home()), str(p)
+    return "~" + s[len(home):] if s == home or s.startswith(home + "/") else s
+
+
 def _destinations() -> list[dict]:
-    home = str(Path.home())
     out = str(cfg.out)
-    dests = [{"label": "~" + out[len(home):] if out.startswith(home) else out, "path": out}]
+    dests = [{"label": _home_label(cfg.out), "path": out}]
     media = Path("/run/media") / os.environ.get("USER", "")
     if media.is_dir():
         for m in sorted(media.iterdir()):

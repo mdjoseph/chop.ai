@@ -59,8 +59,8 @@ the `.xpm`. Every chop is a region of the one loop WAV, set on its own pad from 
 MPC 3.x keeps chops made in Pad mode, so you can still move any chop's start or end on the MPC.
 B01 plays the whole loop. With `-c 8,16` you get one `.xpm` per count, all on the same WAV.
 
-The program is built from an empty drum program saved by your own MPC (software 2.13), so the
-pads have the settings you use anyway: mono, polyphony 1, one-shot, no stretch. Keep the
+The program is built from an empty drum program saved on the author's MPC (software 2.13), so the
+pads have the settings the author uses anyway: mono, polyphony 1, one-shot, no stretch. Keep the
 `.xpm` next to its WAV; the MPC finds the sample by name in the same folder.
 
 ## Chop modes
@@ -70,10 +70,10 @@ pads have the settings you use anyway: mono, polyphony 1, one-shot, no stretch. 
 - `hits`: even spacing, each cut moved onto the nearest drum hit or note start.
 - `free`: the strongest hits wherever they land.
 
-## Defaults come from your own projects
+## Defaults come from the author's own projects
 
-`tools/study_mpc.py` + `tools/study_audio.py` went through 382 regions sampled in 110 MPC
-projects (2019-2025). What they showed, and what the defaults now do:
+`tools/study_mpc.py` + `tools/study_audio.py` went through 382 regions sampled in 110 of the
+author's MPC projects (2019-2025). What they showed, and what the defaults now do:
 
 | | breaks | melody / vocals / music with drums |
 |---|---|---|
@@ -103,9 +103,9 @@ uv run python tools/summarise_audio.py study_audio.json
    are dropped, and kinds with nothing good in the song come back empty instead of padded.
    `--max-bars` / `--min-bars` limit the loop length (default 1 to 8).
    Loudness is judged over a wide range, so a soft intro still counts, and loops near the
-   start of a record rank higher (up to 1.5x), since that's where most of your own chops
-   come from. Tuned against your sample archive: the finder now offers 49% of the sections
-   you actually chopped (24% before) on songs that weren't used for tuning
+   start of a record rank higher (up to 1.5x), since that's where most of the author's chops
+   come from. Tuned against the author's sample archive: the finder now offers 49% of the sections
+   the author actually chopped (24% before) on songs that weren't used for tuning
    (`tools/finder_eval.py`).
 4. Each pick is cut "on 0": every pad starts where both channels are at zero (within -54 dB),
    found up to 10 ms before the cut and never after it, so pads can't click and never start late.

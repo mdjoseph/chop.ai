@@ -1,0 +1,362 @@
+"""chop-ui: a local web app for digging through songs, editing chops and exporting MPC kits.
+
+Runs on this computer only (127.0.0.1). Songs live in the library folder; analysis runs one
+song at a time in the background; kits are written to ~/Music/chops or a mounted drive.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import io
+import os
+import queue
+import shutil
+import threading
+import time
+import webbrowser
+from collections import OrderedDict
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .. import chopper
+from ..analysis import Track, analyze, is_cached
+from ..audio import SR
+from ..export import SOURCES, loop_edges, render_loop, slug, song_dir, source_of, title, write_sample
+from ..finder import KINDS, TAG, auto_chops, bar_map, find
+
+AUDIO_EXT = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".aiff", ".aif"}
+STATIC = Path(__file__).parent / "static"
+
+
+class Config:
+    library = Path.home() / "Music" / "sample-test"
+    cache = Path.home() / ".cache" / "sampler"
+    out = Path.home() / "Music" / "chops"
+
+
+cfg = Config()
+app = FastAPI(title="chop")
+
+
+# ------------------------------------------------------------------ songs on disk
+
+def _is_audio(p: Path) -> bool:
+    return p.is_file() and p.suffix.lower() in AUDIO_EXT and not p.name.startswith(".")
+
+
+def _song_path(name: str) -> Path:
+    """A song's file from its name in the library: "2026-12-05/Song.mp3" (a song inside a date
+    folder) or "Song.mp3" (a loose one). Nothing outside the library or deeper is allowed."""
+    lib = cfg.library.resolve()
+    p = (cfg.library / name).resolve()
+    if not (p.parent == lib or p.parent.parent == lib) or not _is_audio(p):
+        raise HTTPException(404, f"no song called {name!r} in the library")
+    return p
+
+
+def _name(p: Path) -> str:
+    return p.relative_to(cfg.library.resolve()).as_posix()
+
+
+def _file_loose_songs() -> None:
+    """Songs put straight into the library folder go into the folder of the day they arrived,
+    so the list stays sorted by date. A file with the same name already in that folder is left
+    where it is."""
+    for p in list(cfg.library.iterdir()):
+        if not _is_audio(p) or any(j["state"] in ("queued", "running") for n, j in jobs.items() if n == p.name):
+            continue
+        day = time.strftime("%Y-%m-%d", time.localtime(p.stat().st_ctime))
+        dest = cfg.library / day / p.name
+        if dest.exists():
+            continue
+        dest.parent.mkdir(exist_ok=True)
+        p.rename(dest)
+
+
+def _songs() -> list[Path]:
+    """Every song in the library, in its date folder (or loose), newest folder first."""
+    if not cfg.library.is_dir():
+        return []
+    _file_loose_songs()
+    lib = cfg.library.resolve()
+    found = [p for p in lib.iterdir() if _is_audio(p)]
+    for d in lib.iterdir():
+        if d.is_dir() and not d.name.startswith("."):
+            found += [p for p in d.iterdir() if _is_audio(p)]
+    return sorted(found, key=lambda p: ("" if p.parent == lib else p.parent.name, p.name.lower()))
+
+
+# ------------------------------------------------------------------ analysis jobs
+
+jobs: dict[str, dict] = {}
+job_queue: "queue.Queue[str]" = queue.Queue()
+tracks: "OrderedDict[str, Track]" = OrderedDict()   # a couple of analysed songs kept in memory
+tracks_lock = threading.Lock()
+
+
+def _worker() -> None:
+    while True:
+        name = job_queue.get()
+        job = jobs[name]
+        job.update(state="running", stage="starting", fraction=0.0)
+
+        def progress(stage: str, fraction: float) -> None:
+            job.update(stage=stage, fraction=round(fraction, 3))
+
+        try:
+            t = analyze(_song_path(name), cfg.cache, progress)
+            _remember(name, t)
+            job.update(state="done", stage="done", fraction=1.0)
+        except Exception as e:  # report it on the page, keep the worker alive
+            job.update(state="error", stage=str(e))
+        finally:
+            job_queue.task_done()
+
+
+threading.Thread(target=_worker, daemon=True).start()
+
+
+def _remember(name: str, t: Track) -> None:
+    with tracks_lock:
+        tracks[name] = t
+        tracks.move_to_end(name)
+        while len(tracks) > 2:
+            tracks.popitem(last=False)
+
+
+def _track(name: str) -> Track:
+    with tracks_lock:
+        if name in tracks:
+            tracks.move_to_end(name)
+            return tracks[name]
+    p = _song_path(name)
+    if not is_cached(p, cfg.cache):
+        raise HTTPException(409, "this song hasn't been analysed yet")
+    t = analyze(p, cfg.cache)  # cached stems: a few seconds
+    _remember(name, t)
+    return t
+
+
+# ------------------------------------------------------------------ API
+
+@app.get("/api/songs")
+def list_songs():
+    out = []
+    lib = cfg.library.resolve()
+    for p in _songs():
+        name = _name(p)
+        job = jobs.get(name)
+        state = job["state"] if job and job["state"] in ("queued", "running", "error") else (
+            "ready" if is_cached(p, cfg.cache) else "new")
+        out.append({"name": name, "folder": "" if p.parent == lib else p.parent.name,
+                    "title": title(p.stem), "state": state,
+                    "stage": job.get("stage") if job else None, "fraction": job.get("fraction") if job else None})
+    return {"library": str(cfg.library), "songs": out}
+
+
+@app.post("/api/songs/upload")
+async def upload(file: UploadFile = File(...)):
+    name = Path(file.filename or "song").name
+    if Path(name).suffix.lower() not in AUDIO_EXT:
+        raise HTTPException(400, "that doesn't look like an audio file")
+    data = await file.read()
+    for p in _songs():   # the same song added on another day: don't keep two
+        if p.stat().st_size == len(data) and p.read_bytes() == data:
+            return {"name": _name(p), "existing": True}
+    day = cfg.library / time.strftime("%Y-%m-%d")
+    day.mkdir(parents=True, exist_ok=True)
+    dest = day / name
+    stem, ext, k = dest.stem, dest.suffix, 1
+    while dest.exists():
+        k += 1
+        dest = day / f"{stem} ({k}){ext}"
+    dest.write_bytes(data)
+    return {"name": _name(dest)}
+
+
+@app.post("/api/songs/{name:path}/analyze")
+def start_analysis(name: str):
+    _song_path(name)
+    job = jobs.get(name)
+    if job and job["state"] in ("queued", "running"):
+        return job
+    jobs[name] = {"state": "queued", "stage": "waiting", "fraction": 0.0}
+    job_queue.put(name)
+    return jobs[name]
+
+
+def _peaks(t: Track, buckets: int = 2400) -> list[list[float]]:
+    y = t.mix.mean(0)
+    edges = np.linspace(0, len(y), buckets + 1).astype(int)
+    lo = np.minimum.reduceat(y, edges[:-1])
+    hi = np.maximum.reduceat(y, edges[:-1])
+    return [[round(float(a), 3), round(float(b), 3)] for a, b in zip(lo, hi)]
+
+
+@app.get("/api/songs/{name:path}/audio")
+def song_audio(name: str):
+    return FileResponse(_song_path(name))
+
+
+def _check_span(t: Track, start: int, end: int, source: str) -> None:
+    if not (0 <= start < end <= len(t.beats) - 1):
+        raise HTTPException(400, "loop is outside the song")
+    if source not in SOURCES:
+        raise HTTPException(400, f"source must be one of {SOURCES}")
+
+
+@app.get("/api/songs/{name:path}/loop.wav")
+def loop_wav(name: str, start: int, end: int, source: str = "mix", zero: bool = False):
+    t = _track(name)
+    _check_span(t, start, end, source)
+    loop, _ = render_loop(t, start, end, source, zero)
+    buf = io.BytesIO()
+    peak = float(np.abs(loop).max()) if loop.size else 0.0
+    sf.write(buf, (loop * (0.999 / peak) if peak > 0.999 else loop).T, SR, format="WAV", subtype="PCM_16")
+    return Response(buf.getvalue(), media_type="audio/wav", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.get("/api/songs/{name:path}/chops")
+def chops(name: str, start: int, end: int, source: str = "mix", n: int = 16, mode: str = "grid",
+          zero: bool = False):
+    t = _track(name)
+    _check_span(t, start, end, source)
+    if not 1 <= n <= 64 or mode not in ("grid", "hits", "free"):
+        raise HTTPException(400, "n is 1-64, mode is grid, hits or free")
+    loop, beat_samples = render_loop(t, start, end, source, zero)
+    regions = chopper.chop(loop, beat_samples, n, mode, zero)
+    return {"cuts": [a for a, _ in regions], "length": int(loop.shape[1]),
+            "offset": loop_edges(t, start, end, source, zero)[0],   # where the loop starts in the song
+            "beats": [int(b) for b in beat_samples]}
+
+
+@app.get("/api/songs/{name:path}")  # last: it would swallow /audio etc.
+def song(name: str, top: int = 6):
+    t = _track(name)
+    picks = find(t, KINDS, 8, top)
+    return {
+        "name": name,
+        "title": title(t.path.stem),
+        "short": slug(t.path.stem),
+        "duration": t.mix.shape[1] / SR,
+        "key": t.key,
+        "tempo": round(60 / float(np.median(np.diff(t.beats))), 1),
+        "beats": [round(float(b), 4) for b in t.beats],
+        "downbeats": [int(i) for i in t.downbeat_idx],
+        "bars": bar_map(t),
+        "peaks": _peaks(t),
+        "picks": [{
+            "name": f"{TAG[p.kind]}{p.rank}", "kind": p.kind, "start": p.start, "end": p.end, "bars": p.bars,
+            "source": source_of(p), "score": round(p.score, 2), "alone": round(p.exposure, 2),
+            "chops": auto_chops(p.kind, p.n_beats),
+        } for p in picks],
+        "sources": SOURCES,
+    }
+
+
+class SampleIn(BaseModel):
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$")
+    kind: str
+    start: int
+    end: int
+    source: str
+    cuts: list[int]
+    tune: float = 0.0
+    zero: bool = False   # "on 0": the loop's edges were moved to silence, so the cuts are relative to that
+
+
+class ExportIn(BaseModel):
+    song: str
+    dest: str
+    samples: list[SampleIn]
+
+
+def _destinations() -> list[dict]:
+    home = str(Path.home())
+    out = str(cfg.out)
+    dests = [{"label": "~" + out[len(home):] if out.startswith(home) else out, "path": out}]
+    media = Path("/run/media") / os.environ.get("USER", "")
+    if media.is_dir():
+        for m in sorted(media.iterdir()):
+            if m.is_dir() and os.access(m, os.W_OK):
+                dests.append({"label": f"{m.name} drive / Chops", "path": str(m / "Chops")})
+    return dests
+
+
+@app.get("/api/destinations")
+def destinations():
+    return _destinations()
+
+
+@app.post("/api/export")
+def export_kits(req: ExportIn):
+    allowed = {d["path"] for d in _destinations()}
+    if req.dest not in allowed:
+        raise HTTPException(400, "unknown destination")
+    t = _track(req.song)
+    d = song_dir(Path(req.dest), t, fresh=False)
+    short = slug(t.path.stem)
+    written = []
+    for s in req.samples:
+        _check_span(t, s.start, s.end, s.source)
+        if s.kind not in KINDS:
+            raise HTTPException(400, f"kind must be one of {KINDS}")
+        loop, _ = render_loop(t, s.start, s.end, s.source, s.zero)
+        n_frames = loop.shape[1]
+        cuts = sorted({int(c) for c in s.cuts if 0 <= int(c) < n_frames} | {0})
+        regions = list(zip(cuts, cuts[1:] + [n_frames]))
+        bars = sum(1 for i in t.downbeat_idx if s.start <= i < s.end) or 1
+        bpm = 60.0 * (s.end - s.start) / (t.beats[s.end] - t.beats[s.start])
+        label = "mix" if s.source == "mix" else "stem"
+        tune = f" {s.tune:+g}st" if s.tune else ""
+        folder = d / f"{s.name} {bars}bar {bpm:.0f}bpm {label}{tune}"
+        for old in d.glob(f"{glob.escape(s.name)} *"):  # an earlier export of the same sample
+            if old.is_dir():
+                shutil.rmtree(old)
+        write_sample(folder, f"{short}-{s.name}", loop, {len(regions): regions}, s.tune)
+        written.append(str(folder))
+    return {"folder": str(d), "written": written}
+
+
+@app.middleware("http")
+async def no_stale_pages(request, call_next):
+    """The page's own files change whenever chop is updated: make the browser check for a new
+    copy on every load instead of running an old one from its cache."""
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="chop-ui", description="Web interface for chop")
+    ap.add_argument("--library", type=Path, default=cfg.library, help="folder of songs (default ~/Music/sample-test)")
+    ap.add_argument("--out", type=Path, default=cfg.out, help="where kits go (default ~/Music/chops)")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    args = ap.parse_args()
+    cfg.library, cfg.out = args.library.expanduser(), args.out.expanduser()
+    os.environ.setdefault("HF_HUB_VERBOSITY", "error")
+    os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
+
+    import uvicorn
+
+    url = f"http://127.0.0.1:{args.port}/"
+    if not args.no_browser:
+        threading.Thread(target=lambda: (time.sleep(1.2), webbrowser.open(url)), daemon=True).start()
+    print(f"chop-ui on {url}  (library: {cfg.library})")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

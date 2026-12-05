@@ -1,0 +1,133 @@
+# sampler
+
+Feed it a song, get back drum breaks, melodies, bass lines and vocal phrases, each cut on the
+bar line and chopped into pieces for the MPC.
+
+```
+chop ~/Music/sample-test/song.mp3                 # into ~/Music/chops/, chop count set by length
+chop song.mp3 -c 4,8,12,16                        # every chop count
+chop song.mp3 -k break -b 2 -n 6                  # only breaks, at most 2 bars, top 6
+chop song.mp3 -m hits                             # even chops, each nudged onto the nearest hit
+chop *.mp3                                        # a whole folder
+```
+
+## Output
+
+```
+~/Music/chops/<song>/
+  report.txt                    what was found, where in the song, tempo, key
+  brk1 2bar 92bpm mix/
+    <song>-brk1-loop.wav        the whole loop, starts on the downbeat
+    <song>-brk1-8.xpm           MPC drum kit: chops on A01-A08, whole loop on B01
+  mel1 2bar 92bpm stem/
+  bas1 ...
+  vox1 ...
+```
+
+WAV, 44.1 kHz, 24 bit, which the MPC Live loads directly. Each folder name gives the loop length,
+tempo, and whether it was cut:
+
+- **mix**: straight off the record, because that part was playing on its own there (an open
+  break, a bare keys intro). This is the clean way.
+- **stem**: pulled out of the full mix by source separation. Gives you parts that never play
+  alone, but can sound a little watery.
+
+`--source mix` or `--source stem` forces one or the other.
+
+## On the MPC
+
+Copy a sample's folder (or the whole song folder) to the MPC's drive, browse to it and load
+the `.xpm`. Every chop is a region of the one loop WAV, set on its own pad from A01, the way
+MPC 3.x keeps chops made in Pad mode, so you can still move any chop's start or end on the MPC.
+B01 plays the whole loop. With `-c 8,16` you get one `.xpm` per count, all on the same WAV.
+
+The program is built from an empty drum program saved by your own MPC (software 2.13), so the
+pads have the settings you use anyway: mono, polyphony 1, one-shot, no stretch. Keep the
+`.xpm` next to its WAV; the MPC finds the sample by name in the same folder.
+
+## Chop modes
+
+- `grid` (default): even divisions. They follow the drummer's actual beats, so a live record
+  that drifts still lines up. 12 over a bar = 8th-note triplets.
+- `hits`: even spacing, each cut moved onto the nearest drum hit or note start.
+- `free`: the strongest hits wherever they land.
+
+## Defaults come from your own projects
+
+`tools/study_mpc.py` + `tools/study_audio.py` went through 382 regions sampled in 110 MPC
+projects (2019-2025). What they showed, and what the defaults now do:
+
+| | breaks | melody / vocals / music with drums |
+|---|---|---|
+| usual length | 2 bars (else 1) | 4 bars (else 8) |
+| usual chop | 8 even at any length | 1 per beat: 2 bars → 8, 4+ bars → 16 (or left as a loop) |
+
+80% of chops were even, 89% of regions started on a beat, 83% were a whole number of bars, and
+only 2% were full-mix chunks: nearly everything was a part playing on its own. Re-run with:
+
+```
+uv run python tools/study_mpc.py /run/media/$USER/MPC/Projects --json study.json
+uv run python tools/study_audio.py study.json study_audio.json    # ~10 min
+uv run python tools/summarise_audio.py study_audio.json
+```
+
+## How it works
+
+1. Demucs (`htdemucs_6s`) splits the song into drums, bass, vocals, guitar, piano, other.
+2. beat_this finds beats and bar lines; each beat is then snapped onto its actual attack
+   (to within about 1 ms).
+   Bar lines are cleaned up: double-time (over 150 bpm) is folded to half-time, and stray
+   bar lines every 2 beats are dropped so every bar has the song's real length.
+3. Every bar is scored per kind: how alone the part is and how loud it is. Neighbouring bars
+   that pass (allowing one weaker bar in between, like a fill) form a stretch, and each
+   stretch gives whole phrases of the usual length for the kind (above), starting where the
+   stretch starts; shorter loops only come from stretches that are themselves short. Bars with an unsteady beat grid break a stretch. Repeats of the same riff
+   are dropped, and kinds with nothing good in the song come back empty instead of padded.
+   `--max-bars` / `--min-bars` limit the loop length (default 1 to 8).
+   Loudness is judged over a wide range, so a soft intro still counts, and loops near the
+   start of a record rank higher (up to 1.5x), since that's where most of your own chops
+   come from. Tuned against your sample archive: the finder now offers 49% of the sections
+   you actually chopped (24% before) on songs that weren't used for tuning
+   (`tools/finder_eval.py`).
+4. Each pick is cut "on 0": every pad starts where both channels are at zero (within -54 dB),
+   found up to 10 ms before the cut and never after it, so pads can't click and never start late.
+   `--no-zero` keeps the older, lighter snap to the nearest zero crossing. Every slice also ends with a 3 ms fade.
+
+Stems and beat grids are cached in `~/.cache/sampler/` (about 50-100 MB per song, 16-bit FLAC;
+on this machine a link to `C:\chop\cache` on the Windows drive). Separation is seeded, so a
+song always gives the same stems and picks.
+so re-running a song with different settings takes seconds. Delete the folder to reclaim space.
+
+## Web interface
+
+```
+chop-ui                                           # opens http://127.0.0.1:8765 in the browser
+chop-ui --library ~/Music/digs --out ~/Music/chops
+```
+
+Runs on this computer only. The left side is the library (`~/Music/sample-test` by default):
+drop songs onto it and press Analyse (about 3 minutes a song, one at a time in the background).
+Songs are kept in one folder per day they were added (`2026-12-05/`), shown as dated folders
+you can open and close, newest first. A song copied straight into the library folder gets filed
+under the day it arrived, and dropping in a song that's already there doesn't make a copy.
+A song that's been analysed opens instantly.
+
+- **Lanes**: breaks, melody, bass, vocals across the whole song. Bright bars are where that part
+  plays alone on the record; dim bars only exist as a stem. Boxes are the samples it found.
+  Click a box to open it, drag across a lane to grab your own bars, click the waveform to listen.
+- **Editor**: source (record or a stem), start/end/move a bar at a time, 4/8/12/16 chops,
+  even/on hits/free, tune. Drag a chop line to move it (it snaps back to where the audio is at 0). The "on 0" button
+  turns that off or on for one sample; new samples always start with it on.
+- **Pads**: laid out like the MPC, A01 bottom left. Keys as in the MPC software: Z X C V,
+  A S D F, Q W E R, 1 2 3 4. Space plays the loop, Esc stops, P plays the song.
+- **Keep** (K) puts the sample in the tray at the bottom; **Export kits** writes every kept
+  sample, with your chops and tuning, to `~/Music/chops` or a mounted drive (`<drive>/Chops`).
+  Nothing is written to a drive unless you pick it and press Export.
+
+## Dev
+
+```
+uv sync                                   # Python 3.12 env, CPU-only torch
+uv run python tests/make_test_song.py /tmp/test.wav   # synthetic song with known sections
+uv run python tools/browser_check.py URL out.png 'js…'  # drive the UI in headless Chrome
+```

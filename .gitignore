@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+# audio, stems, kits and test output stay out of the repo
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.aif
+*.aiff
+*.xpm
+!src/sampler/templates/*.xpm
+*.json

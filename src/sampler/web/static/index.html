@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>chop</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="library">
+      <div class="brand">chop<span>.</span></div>
+      <label id="drop" class="drop">
+        <input type="file" id="file" multiple accept="audio/*,.mp3,.wav,.flac,.m4a,.aiff" hidden>
+        <strong>Drop songs here</strong>
+        <small>or click to browse</small>
+      </label>
+      <ul id="songs"></ul>
+      <div id="libpath" class="libpath"></div>
+    </aside>
+
+    <main>
+      <section id="empty" class="empty">
+        <p>Pick a song from the library.</p>
+        <p class="sub">New songs need analysing first (about 3 minutes each). After that they open instantly.</p>
+      </section>
+
+      <section id="song" hidden>
+        <header class="songhead">
+          <button id="playSong" class="round" title="Play the song (P)">▶</button>
+          <div class="songtitle">
+            <h1 id="songTitle"></h1>
+            <div id="songMeta" class="meta"></div>
+          </div>
+        </header>
+        <div class="overview">
+          <canvas id="wave" height="72"></canvas>
+          <canvas id="lanes" height="120"></canvas>
+          <div class="hint">Lanes show where each part plays exposed: bright = alone on the record, dim = only as a stem.
+            Click a box to open it, drag across a lane to grab your own bars, click the waveform to listen from there.</div>
+        </div>
+      </section>
+
+      <section id="editor" hidden>
+        <div class="edhead">
+          <div class="edtitle">
+            <span id="edTag" class="tag"></span>
+            <h2 id="edName"></h2>
+            <span id="edMeta" class="meta"></span>
+          </div>
+          <button id="keep" class="primary">Keep <kbd>K</kbd></button>
+        </div>
+
+        <div class="controls">
+          <div class="group">
+            <span class="label">From</span>
+            <select id="source"></select>
+          </div>
+          <div class="group">
+            <span class="label">Start</span>
+            <button data-move="start,-1" title="Start a bar earlier">−1 bar</button>
+            <button data-move="start,1" title="Start a bar later">+1 bar</button>
+          </div>
+          <div class="group">
+            <span class="label">End</span>
+            <button data-move="end,-1" title="End a bar earlier">−1 bar</button>
+            <button data-move="end,1" title="End a bar later">+1 bar</button>
+          </div>
+          <div class="group">
+            <span class="label">Move</span>
+            <button data-move="both,-1" title="Move the whole loop a bar earlier">◀ bar</button>
+            <button data-move="both,1" title="Move the whole loop a bar later">bar ▶</button>
+          </div>
+          <div class="group">
+            <span class="label">Chops</span>
+            <span id="counts" class="seg"></span>
+          </div>
+          <div class="group">
+            <span class="label">Cut</span>
+            <span id="modes" class="seg"></span>
+            <button id="onZero" class="toggle" title="On 0: start every chop where the waveform is at zero, so pads can't click (moves a cut up to 10 ms earlier, never later)">on 0</button>
+          </div>
+          <div class="group">
+            <span class="label">Tune</span>
+            <button id="tuneDown" title="Down a semitone">−</button>
+            <span id="tune" class="num">0</span>
+            <button id="tuneUp" title="Up a semitone">+</button>
+          </div>
+        </div>
+
+        <div class="loopwrap"><canvas id="loop" height="160"></canvas></div>
+
+        <div class="lower">
+          <div class="transport">
+            <button id="playLoop" class="round big" title="Play the loop (Space)">▶</button>
+            <div class="help">
+              <p><kbd>Space</kbd> loop &nbsp; <kbd>K</kbd> keep &nbsp; <kbd>P</kbd> song &nbsp; <kbd>Esc</kbd> stop</p>
+              <p>Pads play from the keyboard like the MPC software:<br>
+                <kbd>Z X C V</kbd> A01–04 &nbsp; <kbd>A S D F</kbd> 05–08<br>
+                <kbd>Q W E R</kbd> 09–12 &nbsp; <kbd>1 2 3 4</kbd> 13–16 &nbsp; <kbd>L</kbd> loop</p>
+              <p>Drag a chop line in the waveform to move it. Click a chop to hear it.</p>
+            </div>
+          </div>
+          <div class="padbank">
+            <div id="pads" class="pads"></div>
+            <button id="loopPad" class="pad looppad"><span class="padname">B01</span><span class="padlen">whole loop</span></button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer id="tray">
+    <span class="traylabel">Kept</span>
+    <div id="kept" class="chips"><span class="none">Nothing kept yet. Open a sample and press K.</span></div>
+    <select id="dest" title="Where the kits go"></select>
+    <button id="export" class="primary" disabled>Export kits</button>
+  </footer>
+
+  <div id="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>

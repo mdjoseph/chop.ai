@@ -1,0 +1,41 @@
+[project]
+name = "sampler"
+version = "0.1.0"
+description = "Dig a song for breaks, bass lines and melodies; chop them for the MPC."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch>=2.6",
+    "torchaudio",
+    "demucs>=4.1",
+    "beat-this>=1.1",
+    "librosa>=0.11",
+    "soundfile",
+    "numpy",
+    "scipy",
+    "fastapi>=0.165.1",
+    "uvicorn[standard]>=0.55.0",
+    "python-multipart>=0.0.34",
+]
+
+[project.scripts]
+chop = "sampler.cli:main"
+chop-ui = "sampler.web.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sampler"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchaudio = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv]
+environments = ["sys_platform == 'linux'"]

@@ -4,7 +4,7 @@ Feed it a song, get back drum breaks, melodies, bass lines and vocal phrases, ea
 bar line and chopped into pieces for the MPC. There's a command-line tool (`chop`) and a web app
 that runs on your own computer (`chop-ui`).
 
-![chop.ai: a song's lanes of found breaks, melody, bass and vocals, a break open in the editor with its chops and MPC pads, and kept samples in the tray](docs/screenshot.png)
+![chop.ai: a song zoomed in, with lanes of found breaks, melody, bass and vocals, a break open in the editor with its chops and MPC pads, and kept samples in the tray](docs/screenshot.png)
 
 ## Install
 
@@ -121,8 +121,8 @@ uv run python tools/summarise_audio.py study_audio.json
    `--max-bars` / `--min-bars` limit the loop length (default 1 to 8).
    Loudness is judged over a wide range, so a soft intro still counts, and loops near the
    start of a record rank higher (up to 1.5x), since that's where most of the author's chops
-   come from. Tuned against the author's sample archive: the finder now offers 49% of the sections
-   the author actually chopped (24% before) on songs that weren't used for tuning
+   come from. Tuned against the author's sample archive: on songs that weren't used for tuning, the
+   app now offers 54% of the sections the author actually chopped (24% before tuning)
    (`tools/finder_eval.py`).
    Each section gets a pick before any section gets a second one, and the app shows 6 per
    part plus one for every further section that's good enough, up to 32, so a break record

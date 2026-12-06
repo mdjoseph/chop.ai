@@ -23,7 +23,7 @@ takes about 3 minutes on a CPU; after that it's cached and opens instantly.
 ### Windows
 
 Download `chop.ai.exe` from the [releases](https://github.com/mdjoseph/chop.ai/releases) page
-and double-click it. Nothing else to install. It's one big file (about 450 MB) because it carries
+and double-click it. Nothing else to install. It's one big file (about 300 MB) because it carries
 its own Python, PyTorch and everything else it needs; it takes a few seconds to start, then opens the app in
 the browser. The black window that stays open is the app: close it to quit.
 

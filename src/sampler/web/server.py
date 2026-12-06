@@ -62,7 +62,8 @@ def _song_path(name: str) -> Path:
 
 
 def _name(p: Path) -> str:
-    return p.relative_to(cfg.library.resolve()).as_posix()
+    # resolve both: the library folder may be a link (e.g. to another drive)
+    return p.resolve().relative_to(cfg.library.resolve()).as_posix()
 
 
 def _file_loose_songs() -> None:

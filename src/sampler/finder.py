@@ -323,7 +323,27 @@ def find(t: Track, kinds: list[str], max_bars: int, top: int, force_source: str 
             if len(chosen) == top:
                 break
         picks.extend(chosen)
+    if t.loop_file:
+        picks = _whole_loop(t, sc, picks, kinds)
     return picks
+
+
+def _whole_loop(t: Track, sc: _Scorer, picks: list[Pick], kinds: list[str]) -> list[Pick]:
+    """A loop file: the whole file is the sample, first in the lane of what it mostly is (drums:
+    breaks, a bass line: bass, a voice: vocals, otherwise melody). Loops off the record in the
+    same file are the same audio, so they go; loops from a stem stay (the bass of a loop, say)."""
+    n = t.n_intervals
+    share = {k: sc.exposure(GROUP_FOR[k], 0, n) for k in ("break", "bass", "vocals")}
+    kind = max(share, key=share.get)
+    if share[kind] < 0.6:
+        kind = "melody"
+    if kind not in kinds:
+        return picks
+    whole = Pick(kind, 0, n, max(1, len(t.downbeat_idx) - 1), "mix",
+                 max([p.score for p in picks] + [1.0]), sc.exposure(GROUP_FOR[kind], 0, n), 1.0, 1.0,
+                 rank=1, fresh=True)
+    rest = [p for p in picks if p.kind != kind and p.source != "mix"]
+    return [whole] + rest
 
 
 # how good an extra pick from a new section must be, against the kind's best (see shown()).

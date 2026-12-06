@@ -23,7 +23,7 @@ def grid_points(beat_samples: np.ndarray, n: int) -> np.ndarray:
     return np.round(np.interp(pos, np.arange(m + 1), beat_samples)).astype(int)
 
 
-def _onsets(y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def onsets(y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Every attack in the loop (sample position, strength), placed to the sample."""
     hop = 128
     env = librosa.onset.onset_strength(y=y, sr=SR, hop_length=hop)
@@ -42,7 +42,7 @@ def hit_points(y: np.ndarray, n: int, grid: np.ndarray) -> np.ndarray:
     """n cuts spread like the even grid, each moved onto the strongest hit near it, so every
     pad gets a hit instead of a slice starting mid-note. A division with no hit near it keeps
     its grid position."""
-    pos, strength = _onsets(y)
+    pos, strength = onsets(y)
     div = len(y) / n
     points = [0]
     for g in grid[1:]:
@@ -56,7 +56,7 @@ def free_points(y: np.ndarray, n: int, grid: np.ndarray) -> np.ndarray:
     Fills in from the even grid if the loop has fewer than n clear hits."""
     if n <= 1:
         return np.array([0])
-    starts, strength = _onsets(y)
+    starts, strength = onsets(y)
     length = len(y)
     min_gap = length / (n * 2.5)
     chosen = [0]

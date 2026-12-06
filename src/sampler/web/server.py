@@ -28,6 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import chopper
+from .. import stretch as stretcher
 from ..analysis import Track, _file_hash, analyze, is_cached
 from ..audio import SR
 from ..export import SOURCES, loop_edges, render_loop, slug, song_dir, source_of, title, write_sample
@@ -250,6 +251,41 @@ def song_audio(name: str):
     return FileResponse(_song_path(name))
 
 
+_stretched: "OrderedDict[tuple, tuple[np.ndarray, np.ndarray]]" = OrderedDict()
+_stretched_lock = threading.Lock()
+
+
+def _loop(t: Track, start: int, end: int, source: str, zero: bool, bpm: float = 0.0,
+          smode: str = "stretch") -> tuple[np.ndarray, np.ndarray]:
+    """render_loop, then at another tempo if bpm is given (0: as it is). Stretched loops are
+    kept for a while: the page asks for the loop and its chops one after the other."""
+    loop, beats = render_loop(t, start, end, source, zero)
+    if not bpm:
+        return loop, beats
+    if smode not in ("stretch", "speed"):
+        raise HTTPException(400, "smode is stretch or speed")
+    k = (60.0 * (end - start) / (t.beats[end] - t.beats[start])) / bpm
+    if not stretcher.K_MIN <= k <= stretcher.K_MAX:
+        raise HTTPException(400, "a loop can be stretched to between half and twice its length")
+    key = (str(t.path), start, end, source, zero, round(bpm, 3), smode)
+    with _stretched_lock:
+        if key in _stretched:
+            _stretched.move_to_end(key)
+            return _stretched[key]
+    if smode == "speed":
+        out = stretcher.speed(loop, k)
+    else:
+        out = stretcher.stretch(loop, k, chopper.onsets(loop.mean(0))[0])
+    out = chopper.fade_tail(out)
+    new_beats = np.round(beats * k).astype(int)
+    new_beats[0], new_beats[-1] = 0, out.shape[1]
+    with _stretched_lock:
+        _stretched[key] = (out, new_beats)
+        while len(_stretched) > 8:
+            _stretched.popitem(last=False)
+    return out, new_beats
+
+
 def _check_span(t: Track, start: int, end: int, source: str) -> None:
     if not (0 <= start < end <= len(t.beats) - 1):
         raise HTTPException(400, "loop is outside the song")
@@ -258,10 +294,11 @@ def _check_span(t: Track, start: int, end: int, source: str) -> None:
 
 
 @app.get("/api/songs/{name:path}/loop.wav")
-def loop_wav(name: str, start: int, end: int, source: str = "mix", zero: bool = False):
+def loop_wav(name: str, start: int, end: int, source: str = "mix", zero: bool = False, bpm: float = 0.0,
+             smode: str = "stretch"):
     t = _track(name)
     _check_span(t, start, end, source)
-    loop, _ = render_loop(t, start, end, source, zero)
+    loop, _ = _loop(t, start, end, source, zero, bpm, smode)
     buf = io.BytesIO()
     peak = float(np.abs(loop).max()) if loop.size else 0.0
     sf.write(buf, (loop * (0.999 / peak) if peak > 0.999 else loop).T, SR, format="WAV", subtype="FLOAT")
@@ -270,12 +307,12 @@ def loop_wav(name: str, start: int, end: int, source: str = "mix", zero: bool = 
 
 @app.get("/api/songs/{name:path}/chops")
 def chops(name: str, start: int, end: int, source: str = "mix", n: int = 16, mode: str = "grid",
-          zero: bool = False):
+          zero: bool = False, bpm: float = 0.0, smode: str = "stretch"):
     t = _track(name)
     _check_span(t, start, end, source)
     if not 1 <= n <= 64 or mode not in ("grid", "hits", "free"):
         raise HTTPException(400, "n is 1-64, mode is grid, hits or free")
-    loop, beat_samples = render_loop(t, start, end, source, zero)
+    loop, beat_samples = _loop(t, start, end, source, zero, bpm, smode)
     regions = chopper.chop(loop, beat_samples, n, mode, zero)
     return {"cuts": [a for a, _ in regions], "length": int(loop.shape[1]),
             "offset": loop_edges(t, start, end, source, zero)[0],   # where the loop starts in the song
@@ -315,6 +352,9 @@ class SampleIn(BaseModel):
     cuts: list[int]
     tune: float = 0.0
     zero: bool = False   # "on 0": the loop's edges were moved to silence, so the cuts are relative to that
+    bpm: float = 0.0     # the tempo to stretch it to (0: as it is)
+    smode: str = "stretch"   # stretch (keeps the pitch) or speed (the pitch follows)
+    length: int | None = None   # the loop's length the cuts were made on
     mono: bool = False   # sum left and right into a mono WAV (after the effects)
     audio: str | None = None   # the loop with effects printed, rendered by the page: base64 float32, one channel after another
     channels: int = 2
@@ -397,19 +437,26 @@ def export_kits(req: ExportIn):
         _check_span(t, s.start, s.end, s.source)
         if s.kind not in KINDS:
             raise HTTPException(400, f"kind must be one of {KINDS}")
-        loop, _ = render_loop(t, s.start, s.end, s.source, s.zero)
+        loop, _ = _loop(t, s.start, s.end, s.source, s.zero, s.bpm, s.smode)
+        cut_frames = loop.shape[1]
         if s.audio is not None:
             loop = _printed(s, loop)
         if s.mono:
             loop = loop.mean(0, keepdims=True)
         n_frames = loop.shape[1]
-        cuts = sorted({int(c) for c in s.cuts if 0 <= int(c) < n_frames} | {0})
+        given = [int(c) for c in s.cuts]
+        if s.length and s.length != cut_frames:
+            # kept at another tempo (the project's has changed since): same spots, this length
+            given = [round(c * cut_frames / s.length) for c in given]
+            if s.zero:
+                given = [chopper.quiet_point(loop, c, given[i - 1] + 1 if i else 0) for i, c in enumerate(given)]
+        cuts = sorted({c for c in given if 0 <= c < n_frames} | {0})
         regions = list(zip(cuts, cuts[1:] + [n_frames]))
         bars = sum(1 for i in t.downbeat_idx if s.start <= i < s.end) or 1
-        bpm = 60.0 * (s.end - s.start) / (t.beats[s.end] - t.beats[s.start])
+        bpm = s.bpm or 60.0 * (s.end - s.start) / (t.beats[s.end] - t.beats[s.start])
         label = "mix" if s.source == "mix" else "stem"
         tune = f" {s.tune:+g}st" if s.tune else ""
-        fx = (" fx" if s.audio is not None else "") + (" mono" if s.mono else "")
+        fx = (f" {s.smode}" if s.bpm else "") + (" fx" if s.audio is not None else "") + (" mono" if s.mono else "")
         folder = d / f"{s.name} {bars}bar {bpm:.0f}bpm {label}{tune}{fx}"
         for old in d.glob(f"{glob.escape(s.name)} *"):  # an earlier export of the same sample
             if old.is_dir():

@@ -613,12 +613,14 @@ async function openSample(s, keepCuts = false, hand = null) {
   $("#editor").hidden = false;
   if (wasHidden) sizeCanvases();             // the loop canvas has no size while hidden
   if (S.fxSample !== s) { S.fxSample = s; S.fxDry = false; renderFx(); }
+  renderTempo();
   renderEditorChrome();
   renderPads();
   drawSong();
   const req = s.req = (s.req || 0) + 1;
   try {
-    const q = `start=${s.start}&end=${s.end}&source=${s.source}&zero=${s.zero ? 1 : 0}`;
+    const q = `start=${s.start}&end=${s.end}&source=${s.source}&zero=${s.zero ? 1 : 0}${tempoQuery(s)}`;
+    s.tempoLoaded = tempoQuery(s);
     const base = `/api/songs/${encodeURIComponent(s.song)}`;
     const [wav, cuts] = await Promise.all([
       api(`${base}/loop.wav?${q}`).then((r) => r.arrayBuffer()),
@@ -634,7 +636,8 @@ async function openSample(s, keepCuts = false, hand = null) {
     if (hand) {
       // same spots in the song, then onto this loop's kind of zero point
       s.length = cuts.length;
-      const moved = hand.cuts.slice(1).map((c) => c + hand.offset - s.offset).filter((c) => c > 0 && c < s.length - 1);
+      const place = hand.length ? (c) => Math.round((c * s.length) / hand.length) : (c) => c + hand.offset - s.offset;
+      const moved = hand.cuts.slice(1).map(place).filter((c) => c > 0 && c < s.length - 1);
       s.cuts = [0];
       for (const c of moved) {
         const z = snapCut(s, c, s.cuts[s.cuts.length - 1] + 1);
@@ -656,7 +659,7 @@ async function rechop() {
   const s = S.sample;
   const req = s.req = (s.req || 0) + 1;
   try {
-    const q = `start=${s.start}&end=${s.end}&source=${s.source}&n=${s.n}&mode=${s.mode}&zero=${s.zero ? 1 : 0}`;
+    const q = `start=${s.start}&end=${s.end}&source=${s.source}&n=${s.n}&mode=${s.mode}&zero=${s.zero ? 1 : 0}${tempoQuery(s)}`;
     const r = await (await api(`/api/songs/${encodeURIComponent(s.song)}/chops?${q}`)).json();
     if (S.sample !== s || s.req !== req) return;
     s.cuts = r.cuts; s.length = r.length; s.loopBeats = r.beats; s.offset = r.offset;
@@ -685,7 +688,7 @@ function renderEditorChrome() {
   $("#edTag").textContent = LANE_NAME[s.kind];
   $("#edTag").style.background = COLOR[s.kind];
   $("#edName").textContent = s.name;
-  $("#edMeta").textContent = `${sampleBars(s)} bar${sampleBars(s) > 1 ? "s" : ""}  ·  ${sampleBpm(s).toFixed(1)} bpm  ·  starts ${fmtTime(S.song.beats[s.start])}  ·  ${SOURCE_NAME[s.source]}${s.edited ? "  ·  chops moved by hand" : ""}`;
+  $("#edMeta").textContent = `${sampleBars(s)} bar${sampleBars(s) > 1 ? "s" : ""}  ·  ${sampleBpm(s).toFixed(1)}${targetBpm(s) ? ` → ${+targetBpm(s).toFixed(1)}` : ""} bpm  ·  starts ${fmtTime(S.song.beats[s.start])}  ·  ${SOURCE_NAME[s.source]}${s.edited ? "  ·  chops moved by hand" : ""}`;
   const kept = S.kept.has(keyOf(s));
   $("#keep").innerHTML = `${kept ? "Update" : "Keep"} <kbd>K</kbd>`;
   const sel = $("#source");
@@ -1005,6 +1008,82 @@ function tick() {
   };
   requestAnimationFrame(frame);
 }
+
+// ------------------------------------------------------------------ tempo
+// Each sample can be stretched (same pitch) or sped up/slowed down (the pitch follows), to its
+// own tempo or, left empty, the project tempo in the tray. The server does it, before the chops
+// are found and before the effects, so the kit's loop, chops and effects are all at that tempo.
+
+S.projectBpm = +localStorage.getItem("chop.bpm") || null;
+const stretchOf = (s) => s.stretch || (s.stretch = { mode: "off", bpm: null });
+
+// the sample's tempo before stretching: from the song, or as kept
+function srcBpm(s) {
+  return S.song && S.song.name === s.song && S.song.beats ? sampleBpm(s) : s.srcBpm || null;
+}
+
+// the tempo to stretch to, or 0 for none (off, nothing to follow, or further than half/double)
+function targetBpm(s) {
+  const st = stretchOf(s), to = st.bpm || S.projectBpm, from = srcBpm(s);
+  if (st.mode === "off" || !to || !from) return 0;
+  const k = from / to;
+  return k >= 0.5 && k <= 2 ? to : 0;
+}
+const tempoQuery = (s) => (targetBpm(s) ? `&bpm=${targetBpm(s)}&smode=${stretchOf(s).mode}` : "");
+
+function renderTempo() {
+  const s = S.sample;
+  if (!s) return;
+  const st = stretchOf(s), from = srcBpm(s), to = st.bpm || S.projectBpm;
+  for (const b of document.querySelectorAll("#tmode button")) b.classList.toggle("on", b.dataset.m === st.mode);
+  $("#tfrom").textContent = from ? from.toFixed(1) : "–";
+  const inp = $("#tbpm");
+  if (document.activeElement !== inp) inp.value = st.bpm ?? "";
+  inp.placeholder = S.projectBpm ? `${S.projectBpm}` : "—";
+  inp.disabled = st.mode === "off";
+  const note = $("#tnote");
+  note.classList.remove("warn");
+  if (st.mode === "off") note.textContent = "";
+  else if (!to) note.textContent = "type a tempo, or set the project's (bottom)";
+  else if (!targetBpm(s)) { note.textContent = "too far: half to double the tempo"; note.classList.add("warn"); }
+  else {
+    const follows = st.bpm ? "" : "project tempo · ";
+    note.textContent = st.mode === "speed"
+      ? `${follows}pitch ${to > from ? "+" : ""}${(12 * Math.log2(to / from)).toFixed(1)} semitones`
+      : `${follows}${Math.round((from / to) * 100)}% length, same pitch`;
+  }
+}
+
+// the loop again at the new tempo; cuts moved by hand go to the same spots in it
+function applyTempo() {
+  const s = S.sample;
+  renderTempo();
+  if (!s || !s.cuts || s.tempoLoaded === tempoQuery(s)) return;   // already at this tempo
+  openSample(s, false, s.edited ? { cuts: [...s.cuts], length: s.length } : null);
+}
+
+$("#tmode").onclick = (e) => {
+  const s = S.sample, m = e.target.dataset && e.target.dataset.m;
+  if (!s || !m) return;
+  stretchOf(s).mode = m;
+  applyTempo();
+};
+$("#tbpm").onchange = (e) => {
+  const s = S.sample;
+  if (!s) return;
+  const v = parseFloat(e.target.value);
+  stretchOf(s).bpm = v > 0 ? v : null;
+  applyTempo();
+};
+$("#projBpm").value = S.projectBpm || "";
+$("#projBpm").onchange = (e) => {
+  const v = parseFloat(e.target.value);
+  S.projectBpm = v > 0 ? v : null;
+  if (S.projectBpm) localStorage.setItem("chop.bpm", S.projectBpm); else localStorage.removeItem("chop.bpm");
+  renderKept();
+  const s = S.sample;
+  if (s && stretchOf(s).mode !== "off" && !stretchOf(s).bpm) applyTempo(); else renderTempo();
+};
 
 // ------------------------------------------------------------------ effects
 // Each sample has its own effects. They're rendered in the browser into a "wet" copy of the
@@ -1413,6 +1492,7 @@ function keep() {
   const s = S.sample;
   if (!s || !s.cuts) return;
   const snap = { song: s.song, name: s.name, kind: s.kind, start: s.start, end: s.end, source: s.source,
+                 stretch: { ...stretchOf(s) }, srcBpm: sampleBpm(s),
                  n: s.cuts.length, mode: s.mode, tune: s.tune, cuts: [...s.cuts], length: s.length, zero: !!s.zero,
                  loopBeats: s.loopBeats, edited: s.edited, found: s.found, title: S.song.title,
                  bars: sampleBars(s), fx: fxActive(s.fx) ? copyFx(s.fx) : undefined, sumMono: !!s.sumMono };
@@ -1459,7 +1539,7 @@ function renderKept() {
     c.className = "chip";
     const nb = k.bars || (S.song && S.song.name === k.song ? sampleBars(k) : 0);
     const bars = nb ? `${nb} bar · ` : "";
-    c.innerHTML = `<i style="background:${COLOR[k.kind]}"></i>${escapeHtml(k.name)} <small>${bars}${k.n} chops${k.tune ? ` · ${k.tune > 0 ? "+" : ""}${k.tune}st` : ""}${fxActive(k.fx) ? " · fx" : ""}${k.sumMono ? " · mono" : ""}</small><button title="Remove">×</button>`;
+    c.innerHTML = `<i style="background:${COLOR[k.kind]}"></i>${escapeHtml(k.name)} <small>${bars}${k.n} chops${k.tune ? ` · ${k.tune > 0 ? "+" : ""}${k.tune}st` : ""}${targetBpm(k) ? ` · ${k.stretch.mode === "speed" ? "speed" : "→"} ${+targetBpm(k).toFixed(1)}bpm` : ""}${fxActive(k.fx) ? " · fx" : ""}${k.sumMono ? " · mono" : ""}</small><button title="Remove">×</button>`;
     c.title = k.title;
     c.onclick = async (e) => {
       if (e.target.tagName === "BUTTON") { S.kept.delete(key); saveKept(); renderKept(); if (S.song) drawSong(); if (S.sample) renderEditorChrome(); return; }
@@ -1473,10 +1553,12 @@ function renderKept() {
 
 // a kept sample's loop with its effects printed, for the export: the same render the pads play
 async function printedAudio(k) {
-  const q = `start=${k.start}&end=${k.end}&source=${k.source}&zero=${k.zero ? 1 : 0}`;
+  const q = `start=${k.start}&end=${k.end}&source=${k.source}&zero=${k.zero ? 1 : 0}${tempoQuery(k)}`;
   const wav = await (await api(`/api/songs/${encodeURIComponent(k.song)}/loop.wav?${q}`)).arrayBuffer();
   let wet = await renderWet(await ac().decodeAudioData(wav), fxOf({ fx: copyFx(k.fx) }));
-  if (k.zero) wet = withCutFades(wet, k.cuts);
+  // kept at another project tempo: the cuts move with the length (the server does the same)
+  const cuts = k.length && k.length !== wet.length ? k.cuts.map((c) => Math.round((c * wet.length) / k.length)) : k.cuts;
+  if (k.zero) wet = withCutFades(wet, cuts);
   const n = wet.length, all = new Float32Array(n * wet.numberOfChannels);
   for (let c = 0; c < wet.numberOfChannels; c++) all.set(wet.getChannelData(c), c * n);
   const url = await new Promise((resolve, reject) => {
@@ -1509,7 +1591,8 @@ $("#export").onclick = async () => {
     for (const [song, kept] of bySong) {
       const samples = [];
       for (const k of kept) {
-        const one = { name: k.name, kind: k.kind, start: k.start, end: k.end, source: k.source, cuts: k.cuts, tune: k.tune, zero: !!k.zero, mono: !!k.sumMono };
+        const one = { name: k.name, kind: k.kind, start: k.start, end: k.end, source: k.source, cuts: k.cuts, tune: k.tune, zero: !!k.zero, mono: !!k.sumMono,
+                      bpm: targetBpm(k), smode: stretchOf(k).mode === "speed" ? "speed" : "stretch", length: k.length };
         if (fxActive(k.fx)) Object.assign(one, await printedAudio(k));
         samples.push(one);
       }

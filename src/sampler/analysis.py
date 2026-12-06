@@ -46,6 +46,7 @@ class Track:
     features: dict[str, np.ndarray] = field(default_factory=dict)
     onsets_per_beat: dict[str, np.ndarray] = field(default_factory=dict)
     key: str = "?"
+    loop_file: bool = False              # the whole file is one loop (see loop_grid)
 
     @property
     def n_intervals(self) -> int:
@@ -257,6 +258,47 @@ def fix_bars(beats: np.ndarray, downbeats: np.ndarray, drums: np.ndarray) -> tup
     return beats, np.array(out)
 
 
+LOOP_FILE_MAX = 30.0   # seconds: a file this short that's a whole number of bars is one loop
+LOOP_BARS_FIT = 0.06   # ...within this much of a whole number of bars at its tempo
+
+
+def loop_grid(mix: np.ndarray, beats: np.ndarray, cdir: Path) -> np.ndarray | None:
+    """A short file bounced to whole bars (a loop from a pack, a bounce of 2 or 4 bars): an
+    exact beat grid over the whole file, so the loop is the file, start to end. None if the
+    file is longer, or isn't a whole number of bars at any tempo near the one it has.
+    The beat model needs a few bars to go on; for a loop shorter than that, it hears the loop
+    played round a few times (kept in loop.json)."""
+    dur = mix.shape[1] / SR
+    if dur > LOOP_FILE_MAX:
+        return None
+    if len(beats) >= 6:
+        beat = float(np.median(np.diff(beats)))
+    else:
+        f = cdir / "loop.json"
+        if f.exists():
+            beat = json.loads(f.read_text())["beat"]
+        else:
+            reps = int(np.ceil(16.0 / dur)) + 1
+            round_beats, _ = _track_beats(np.tile(mix, (1, reps)))
+            if len(round_beats) < 6:
+                return None
+            beat = float(np.median(np.diff(round_beats)))
+            f.write_text(json.dumps({"beat": beat}))
+    best = None
+    for k in (1.0, 2.0, 0.5):   # the tempo the model heard first, then double and half time
+        bpm = 60 / (beat * k)
+        if not 55 <= bpm <= FOLD_ABOVE_BPM:
+            continue
+        bars = dur / (4 * beat * k)
+        n = int(round(bars))
+        off = abs(bars / n - 1) if n >= 1 else 1.0
+        if off <= LOOP_BARS_FIT and (best is None or off < best[0] - 0.01):
+            best = (off, n)
+    if best is None:
+        return None
+    return np.linspace(0.0, dur, 4 * best[1] + 1)
+
+
 # ---------------------------------------------------------------- per-beat measurements
 
 def _beat_samples(beats: np.ndarray, sr: int, n: int) -> np.ndarray:
@@ -318,11 +360,15 @@ def analyze(path: Path, cache_root: Path, progress=None) -> Track:
         progress("measuring", 0.0)
     stems = {g: sum(raw[s] for s in parts) for g, parts in GROUPS.items()}
 
-    if len(beats) < 9:
+    grid = loop_grid(mix, beats, cache_root / _file_hash(path))
+    if grid is not None:
+        beats, db_idx = grid, np.arange(0, len(grid), 4)   # exact already: no refining
+    elif len(beats) < 9:
         raise RuntimeError("found fewer than 9 beats; is this a song with a pulse?")
-    beats, db_idx = fix_bars(beats, downbeats, stems["drums"])
-    beats = refine_beats(beats, mix)
-    t = Track(path=path, mix=mix, stems=stems, beats=beats, downbeat_idx=db_idx)
+    else:
+        beats, db_idx = fix_bars(beats, downbeats, stems["drums"])
+        beats = refine_beats(beats, mix)
+    t = Track(path=path, mix=mix, stems=stems, beats=beats, downbeat_idx=db_idx, loop_file=grid is not None)
 
     log("  measuring each beat...")
     n_ana = None

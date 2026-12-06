@@ -1,6 +1,6 @@
 [project]
 name = "sampler"
-version = "0.3.1"
+version = "0.4.0"
 description = "Dig a song for breaks, bass lines and melodies; chop them for the MPC."
 license = "MIT"
 license-files = ["LICENSE"]

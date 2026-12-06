@@ -103,6 +103,20 @@
         <div class="lower">
           <div class="transport">
             <button id="playLoop" class="round big" title="Play the loop (Space)">▶</button>
+            <div id="tempo" class="tempo">
+              <div class="trow">
+                <span class="label">Tempo</span>
+                <span id="tmode" class="seg">
+                  <button data-m="off" title="As it is on the record">off</button><button data-m="stretch" title="Change the tempo, keep the pitch">stretch</button><button data-m="speed" title="Like the record at another speed: the pitch follows the tempo">speed</button>
+                </span>
+              </div>
+              <div class="trow">
+                <span id="tfrom" class="num"></span><span class="arrow">→</span>
+                <input id="tbpm" type="number" min="30" max="300" step="0.1" title="This sample's tempo; leave it empty to follow the project tempo (bottom of the page)">
+                <span class="unit">bpm</span>
+              </div>
+              <div id="tnote" class="tnote"></div>
+            </div>
             <div class="help">
               <p><kbd>Space</kbd> loop &nbsp; <kbd>K</kbd> keep &nbsp; <kbd>P</kbd> song &nbsp; <kbd>Esc</kbd> stop</p>
               <p>Pads play from the keyboard like the MPC software:<br>
@@ -135,6 +149,8 @@
   <footer id="tray">
     <span class="traylabel">Kept</span>
     <div id="kept" class="chips"><span class="none">Nothing kept yet. Open a sample and press K.</span></div>
+    <label class="projbpm" title="The tempo samples are stretched to when they're set to stretch or speed and don't have their own">Project
+      <input id="projBpm" type="number" min="30" max="300" step="0.1" placeholder="—"> bpm</label>
     <select id="dest" title="Where the kits go"></select>
     <button id="export" class="primary" disabled>Export kits</button>
   </footer>

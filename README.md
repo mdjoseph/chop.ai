@@ -181,6 +181,17 @@ the file and its analysis (exported kits stay).
   0.5 ms fade so the pad doesn't click. **dry** plays the sample without them, to compare.
   **stereo | mono**: mono sums left and right after the effects, and the kit gets a mono WAV
   (its folder name ends in "mono").
+- **Tempo**: **stretch** changes a sample's tempo and keeps its pitch (it's split at its hits;
+  each hit's first 20 ms is kept as it is and lands on its new spot, and only what rings on
+  after it is stretched); **speed** plays it faster or slower like the record at another speed,
+  so the pitch follows. It goes to the tempo typed on the sample, or, left empty, the project
+  tempo at the bottom of the page, so every kit can come out at the same tempo; half to double
+  the original. It happens before the chops are found and before the effects, and the kit is
+  written at the new tempo (folder name: `brk1 2bar 90bpm mix stretch`). Kept samples that
+  follow the project tempo follow it at export too, with their chops in the same places.
+- **Loop files**: a file of up to 30 seconds that's a whole number of bars (a loop from a pack,
+  a 2- or 4-bar bounce) is taken as one loop: the whole file, start to end to the frame, is
+  the sample, chopped as usual, plus anything worth taking from its stems.
 - **Pads**: laid out like the MPC, A01 bottom left. Keys as in the MPC software: Z X C V,
   A S D F, Q W E R, 1 2 3 4. Space plays the loop, Esc stops, P plays the song.
 - **Keep** (K) puts the sample in the tray at the bottom; **Export kits** writes every kept

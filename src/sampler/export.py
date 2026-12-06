@@ -91,11 +91,21 @@ def loop_edges(t: Track, start: int, end: int, source: str, zero: bool = False) 
     # start just ahead of the first hit and stop just ahead of the next bar's, so pad 1 and
     # the whole-loop pad don't start late or end with a sliver of the next downbeat
     a, b = (_edge(mono, x) for x in (a, b))
+    # a loop file was bounced to its loop: its own start and end are the loop's, to the frame,
+    # so it plays round in time on the MPC
+    whole_a, whole_b = t.loop_file and start == 0, t.loop_file and end == len(t.beats) - 1
+    if whole_a:
+        a = 0
+    if whole_b:
+        b = len(mono)
+    a, b = max(a, 0), min(b, len(mono))
     if zero:
         a, b = chopper.quiet_point(src, a), chopper.quiet_point(src, b, a + 1)
     else:
-        a = int(chopper.snap_to_zero(mono, np.array([a]))[0])
-        b = int(chopper.snap_to_zero(mono, np.array([b]))[0])
+        if not whole_a:
+            a = int(chopper.snap_to_zero(mono, np.array([a]))[0])
+        if not whole_b:
+            b = int(chopper.snap_to_zero(mono, np.array([b]))[0])
     return a, b
 
 

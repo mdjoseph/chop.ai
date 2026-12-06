@@ -115,7 +115,8 @@ uv run python tools/summarise_audio.py study_audio.json
 3. Every bar is scored per kind: how alone the part is and how loud it is. Neighbouring bars
    that pass (allowing one weaker bar in between, like a fill) form a stretch, and each
    stretch gives whole phrases of the usual length for the kind (above), starting where the
-   stretch starts; shorter loops only come from stretches that are themselves short. Bars with an unsteady beat grid break a stretch. Repeats of the same riff
+   stretch starts; shorter loops only come from stretches that are themselves short. Bars with an unsteady beat grid break a stretch
+   (judged against the bars around them, so a record that changes tempo between loops is fine). Repeats of the same riff
    are dropped, and kinds with nothing good in the song come back empty instead of padded.
    `--max-bars` / `--min-bars` limit the loop length (default 1 to 8).
    Loudness is judged over a wide range, so a soft intro still counts, and loops near the
@@ -123,6 +124,9 @@ uv run python tools/summarise_audio.py study_audio.json
    come from. Tuned against the author's sample archive: the finder now offers 49% of the sections
    the author actually chopped (24% before) on songs that weren't used for tuning
    (`tools/finder_eval.py`).
+   Each section gets a pick before any section gets a second one, and the app shows 6 per
+   part plus one for every further section that's good enough, up to 16, so a break record
+   full of different loops shows them all.
 4. Each pick is cut "on 0": every pad starts where both channels are at zero (within -54 dB),
    found up to 10 ms before the cut and never after it, so pads can't click and never start late.
    `--no-zero` keeps the older, lighter snap to the nearest zero crossing. Every slice also ends with a 3 ms fade.

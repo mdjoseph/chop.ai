@@ -29,7 +29,7 @@ from .. import chopper
 from ..analysis import Track, analyze, is_cached
 from ..audio import SR
 from ..export import SOURCES, loop_edges, render_loop, slug, song_dir, source_of, title, write_sample
-from ..finder import KINDS, TAG, auto_chops, bar_map, find
+from ..finder import KINDS, TAG, auto_chops, bar_map, find, shown
 
 AUDIO_EXT = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".aiff", ".aif"}
 STATIC = Path(__file__).parent / "static"
@@ -241,7 +241,7 @@ def chops(name: str, start: int, end: int, source: str = "mix", n: int = 16, mod
 @app.get("/api/songs/{name:path}")  # last: it would swallow /audio etc.
 def song(name: str, top: int = 6):
     t = _track(name)
-    picks = find(t, KINDS, 8, top)
+    picks = shown(find(t, KINDS, 8, 50), top)
     return {
         "name": name,
         "title": title(t.path.stem),

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import heapq
+
 import numpy as np
 
 from .analysis import Track
@@ -39,6 +41,9 @@ BAR_MIN_QUALITY = 0.30   # a bar below this isn't worth sampling for this kind
 BRIDGE_QUALITY = 0.18    # ...but one bar this good can join two good stretches
 LENGTHS = (1, 2, 4, 8)   # loop lengths in bars
 STEADY = 0.12            # a bar whose tempo is off by more than 12% has a bad beat grid
+LOCAL_TEMPO = 4          # ...off from the bars around it (this many either side), so a record
+                         # that changes tempo between sections (a break record) still counts;
+                         # 0 compares with the whole song's tempo instead
 # Tuned on the user's own chops from their sample archive (Dec 2026): with these three the
 # finder offered 49% of the sections they had chopped, against 24% before, on 40 songs that
 # weren't used for tuning (tools/finder_eval.py).
@@ -46,6 +51,8 @@ PRESENCE_DB = 30         # a part this many dB under its own loudest counts as n
                          # wide, so a soft intro (often the most sampleable bit) still counts
 STEM_ACROSS = True       # a stem stretch may run across bars that are alone on the record
 INTRO_BOOST = 0.5        # loops near the start of the song score up to 1.5x (63% of the
+RUN_REPEAT = 0.6         # a second pick from a stretch that already gave one scores this much
+                         # less, so other sections get a turn first
 INTRO_WIDTH = 0.2        # user's chops start in the first tenth), fading over this share
 
 
@@ -61,6 +68,7 @@ class Pick:
     repeat: float       # how much the next/previous stretch matches, 0..1
     presence: float     # how loud the part is compared to its loudest parts, 0..1
     rank: int = 0
+    fresh: bool = False  # the first pick from its stretch (a section nothing else came from)
 
     @property
     def n_beats(self) -> int:
@@ -110,6 +118,14 @@ class _Scorer:
         self.ref_mix = np.percentile(self.total, 95)
         self.song_beat = float(np.median(np.diff(t.beats)))
 
+    def local_beat(self, s: int, e: int) -> float:
+        """The usual beat length around beats s..e: the median over LOCAL_TEMPO bars either side."""
+        if not LOCAL_TEMPO:
+            return self.song_beat
+        reach = 4 * LOCAL_TEMPO
+        b = self.t.beats[max(s - reach, 0):min(e + reach, len(self.t.beats) - 1) + 1]
+        return float(np.median(np.diff(b)))
+
     def energy(self, g: str, s: int, e: int) -> np.ndarray:
         return self.E[self.groups.index(g), s:e]
 
@@ -124,7 +140,7 @@ class _Scorer:
 
         intervals = np.diff(self.t.beats[s:e + 1])
         steady = bool(
-            abs(intervals.mean() / self.song_beat - 1) < STEADY and intervals.std() / intervals.mean() < STEADY
+            abs(intervals.mean() / self.local_beat(s, e) - 1) < STEADY and intervals.std() / intervals.mean() < STEADY
         )
 
         # the quieter beats of the bar decide: a part that drops out halfway isn't "there"
@@ -244,10 +260,18 @@ def find(t: Track, kinds: list[str], max_bars: int, top: int, force_source: str 
                              float(np.mean([bars[i].presence for i in idx])))
                     cands.append((score, run_id, p))
 
-        cands.sort(key=lambda c: c[0], reverse=True)
+        # best first; a candidate from a stretch that already gave a pick goes back in the queue
+        # once with its score cut by RUN_REPEAT
+        heap = [(-score, i, False) for i, (score, _, _) in enumerate(cands)]
+        heapq.heapify(heap)
         chosen: list[Pick] = []
         used_runs: set[int] = set()
-        for _, run_id, c in cands:
+        while heap:
+            neg, i, cut = heapq.heappop(heap)
+            _, run_id, c = cands[i]
+            if run_id in used_runs and not cut and RUN_REPEAT < 1.0:
+                heapq.heappush(heap, (neg * RUN_REPEAT, i, True))
+                continue
             if any(c.start < o.end and o.start < c.end for o in chosen):
                 continue
             # a stretch can give a second sample, but not a leftover stub shorter than usual
@@ -262,12 +286,38 @@ def find(t: Track, kinds: list[str], max_bars: int, top: int, force_source: str 
             if any(same(o) for o in chosen):
                 continue
             c.rank = len(chosen) + 1
+            c.fresh = run_id not in used_runs
             chosen.append(c)
             used_runs.add(run_id)
             if len(chosen) == top:
                 break
         picks.extend(chosen)
     return picks
+
+
+# how good an extra pick from a new section must be, against the kind's best (see shown()).
+# Breaks are lower so a break record shows its loops; on the archive songs this adds about 1.4
+# boxes a song and finds a little more of the user's chops (dev 59% -> 61%, hold 52% -> 54%)
+SHOWN_FLOOR = {"break": 0.5, "melody": 0.7, "bass": 0.7, "vocals": 0.7}
+
+
+def shown(picks: list[Pick], top: int, most: int = 16, floor: dict[str, float] | None = None) -> list[Pick]:
+    """The picks to show for each kind: the first `top`, then more while each comes from a
+    section nothing else came from and scores well enough (SHOWN_FLOOR), up to `most`.
+    A record of many different loops (a break record) gets one per loop; a song gets `top`."""
+    floor = floor or SHOWN_FLOOR
+    out = []
+    for kind in dict.fromkeys(p.kind for p in picks):
+        ps = [p for p in picks if p.kind == kind]
+        best = max(p.score for p in ps)
+        keep = ps[:top]
+        for p in ps[top:]:
+            if len(keep) >= most:
+                break
+            if p.fresh and p.score >= floor.get(kind, 0.7) * best:
+                keep.append(p)
+        out += keep
+    return out
 
 
 def bar_map(t: Track) -> list[dict]:

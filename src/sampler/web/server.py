@@ -7,6 +7,8 @@ song at a time in the background; kits are written to ~/Music/chops or a mounted
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import glob
 import io
 import os
@@ -26,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import chopper
-from ..analysis import Track, analyze, is_cached
+from ..analysis import Track, _file_hash, analyze, is_cached
 from ..audio import SR
 from ..export import SOURCES, loop_edges, render_loop, slug, song_dir, source_of, title, write_sample
 from ..finder import KINDS, TAG, auto_chops, bar_map, find, shown
@@ -193,6 +195,27 @@ def start_analysis(name: str):
     return jobs[name]
 
 
+@app.delete("/api/songs/{name:path}")
+def delete_song(name: str):
+    """Remove a song from the library: its file, and its analysis unless another copy of the
+    same audio is still in the library. Exported kits are left alone."""
+    p = _song_path(name)
+    job = jobs.get(name)
+    if job and job["state"] in ("queued", "running"):
+        raise HTTPException(409, "this song is being analysed; delete it once that's done")
+    key = _file_hash(p)
+    p.unlink()
+    jobs.pop(name, None)
+    with tracks_lock:
+        tracks.pop(name, None)
+    if not any(_file_hash(q) == key for q in _songs()):
+        shutil.rmtree(cfg.cache / key, ignore_errors=True)
+    lib = cfg.library.resolve()
+    if p.parent != lib and not any(p.parent.iterdir()):
+        p.parent.rmdir()   # the day's folder is empty now
+    return {"deleted": name}
+
+
 def _peaks(t: Track, buckets: int = 2400) -> list[list[float]]:
     y = t.mix.mean(0)
     edges = np.linspace(0, len(y), buckets + 1).astype(int)
@@ -240,7 +263,7 @@ def loop_wav(name: str, start: int, end: int, source: str = "mix", zero: bool = 
     loop, _ = render_loop(t, start, end, source, zero)
     buf = io.BytesIO()
     peak = float(np.abs(loop).max()) if loop.size else 0.0
-    sf.write(buf, (loop * (0.999 / peak) if peak > 0.999 else loop).T, SR, format="WAV", subtype="PCM_16")
+    sf.write(buf, (loop * (0.999 / peak) if peak > 0.999 else loop).T, SR, format="WAV", subtype="FLOAT")
     return Response(buf.getvalue(), media_type="audio/wav", headers={"Cache-Control": "max-age=3600"})
 
 
@@ -291,6 +314,8 @@ class SampleIn(BaseModel):
     cuts: list[int]
     tune: float = 0.0
     zero: bool = False   # "on 0": the loop's edges were moved to silence, so the cuts are relative to that
+    audio: str | None = None   # the loop with effects printed, rendered by the page: base64 float32, one channel after another
+    channels: int = 2
 
 
 class ExportIn(BaseModel):
@@ -342,6 +367,21 @@ def destinations():
     return _destinations()
 
 
+def _printed(s: SampleIn, loop: np.ndarray) -> np.ndarray:
+    """The loop with the page's effects printed in. It must be the same loop, frame for frame,
+    or the chops wouldn't line up."""
+    try:
+        x = np.frombuffer(base64.b64decode(s.audio, validate=True), dtype="<f4")
+    except (binascii.Error, ValueError):
+        raise HTTPException(400, f"{s.name}: the effects audio is damaged")
+    if s.channels != loop.shape[0] or x.size != loop.size:
+        raise HTTPException(400, f"{s.name}: the effects audio doesn't match the loop; open the sample and keep it again")
+    x = x.reshape(loop.shape).astype(np.float32)
+    if not np.isfinite(x).all():
+        raise HTTPException(400, f"{s.name}: the effects audio is damaged")
+    return x
+
+
 @app.post("/api/export")
 def export_kits(req: ExportIn):
     allowed = {d["path"] for d in _destinations()}
@@ -356,6 +396,8 @@ def export_kits(req: ExportIn):
         if s.kind not in KINDS:
             raise HTTPException(400, f"kind must be one of {KINDS}")
         loop, _ = render_loop(t, s.start, s.end, s.source, s.zero)
+        if s.audio is not None:
+            loop = _printed(s, loop)
         n_frames = loop.shape[1]
         cuts = sorted({int(c) for c in s.cuts if 0 <= int(c) < n_frames} | {0})
         regions = list(zip(cuts, cuts[1:] + [n_frames]))
@@ -363,7 +405,8 @@ def export_kits(req: ExportIn):
         bpm = 60.0 * (s.end - s.start) / (t.beats[s.end] - t.beats[s.start])
         label = "mix" if s.source == "mix" else "stem"
         tune = f" {s.tune:+g}st" if s.tune else ""
-        folder = d / f"{s.name} {bars}bar {bpm:.0f}bpm {label}{tune}"
+        fx = " fx" if s.audio is not None else ""
+        folder = d / f"{s.name} {bars}bar {bpm:.0f}bpm {label}{tune}{fx}"
         for old in d.glob(f"{glob.escape(s.name)} *"):  # an earlier export of the same sample
             if old.is_dir():
                 shutil.rmtree(old)

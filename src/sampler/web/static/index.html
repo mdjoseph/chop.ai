@@ -110,6 +110,15 @@
               <p>Drag a chop line in the waveform to move it. Click a chop to hear it.</p>
             </div>
           </div>
+          <div id="fx" class="fx">
+            <div class="fxhead">
+              <span class="label">Effects</span>
+              <span class="fxnote">printed into the export</span>
+              <button id="fxDry" class="toggle" title="Hear the sample without effects, to compare (the export keeps them)">dry</button>
+              <button id="fxReset" title="Turn every effect off for this sample">reset</button>
+            </div>
+            <div id="fxRack" class="fxrack"></div>
+          </div>
           <div class="padbank">
             <div id="pads" class="pads"></div>
             <button id="loopPad" class="pad looppad"><span class="padname">B01</span><span class="padlen">whole loop</span></button>

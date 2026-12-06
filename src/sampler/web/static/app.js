@@ -144,6 +144,14 @@ function songItem(s) {
         `<div class="bar"><i style="width:${s.state === "queued" ? 0 : Math.max(pct, 3)}%"></i></div>
          <span class="stage">${s.state === "queued" ? "waiting" : escapeHtml(s.stage)}${s.stage === "separating" ? ` ${pct}%` : ""}</span>`);
     }
+    if (s.state !== "queued" && s.state !== "running") {
+      const x = document.createElement("button");
+      x.className = "del";
+      x.textContent = "×";
+      x.title = "Delete this song";
+      x.onclick = (ev) => { ev.stopPropagation(); deleteSong(s); };
+      row.appendChild(x);
+    }
     li.onclick = () => {
       if (s.state === "ready") openSong(s.name);
       else if (s.state === "new") analyse(s.name);
@@ -161,6 +169,34 @@ async function analyse(name) {
     S.openAfterAnalysis = name;
     loadSongs();
   } catch (e) { toast(e.message, true); }
+}
+
+async function deleteSong(s) {
+  const kept = [...S.kept.values()].filter((k) => k.song === s.name).length;
+  const msg = `Delete "${s.title}" from the library?\n\nThis removes the song file and its analysis.` +
+    (kept ? ` ${kept} kept sample${kept > 1 ? "s" : ""} from it will go too.` : "") +
+    `\nKits you've already exported stay where they are.`;
+  if (!confirm(msg)) return;
+  try {
+    await api(`/api/songs/${encodeURIComponent(s.name)}`, { method: "DELETE" });
+  } catch (e) { toast(e.message, true); return; }
+  for (const [key, k] of [...S.kept]) if (k.song === s.name) S.kept.delete(key);
+  saveKept();
+  renderKept();
+  if (S.song && S.song.name === s.name) {
+    stopAll();
+    songAudio.removeAttribute("src");
+    S.song = null;
+    S.sample = null;
+    $("#song").hidden = true;
+    $("#editor").hidden = true;
+    $("#empty").hidden = false;
+    $("#empty").innerHTML = `<p>Pick a song from the library.</p>`;
+    history.replaceState(null, "", location.pathname);
+  }
+  if (localStorage.getItem("chop.song") === s.name) localStorage.removeItem("chop.song");
+  toast(`Deleted ${s.title}`);
+  loadSongs();
 }
 
 async function upload(files) {
@@ -576,6 +612,7 @@ async function openSample(s, keepCuts = false, hand = null) {
   const wasHidden = $("#editor").hidden;
   $("#editor").hidden = false;
   if (wasHidden) sizeCanvases();             // the loop canvas has no size while hidden
+  if (S.fxSample !== s) { S.fxSample = s; S.fxDry = false; renderFx(); }
   renderEditorChrome();
   renderPads();
   drawSong();
@@ -591,6 +628,8 @@ async function openSample(s, keepCuts = false, hand = null) {
     if (S.sample !== s || s.req !== req) return;   // another sample or a newer edit took over
     s.buffer = buffer;
     s.mono = monoOf(buffer);
+    s.wet = s.wetMono = null;
+    updateWet();
     s.offset = cuts.offset; s.loopBeats = cuts.beats;
     if (hand) {
       // same spots in the song, then onto this loop's kind of zero point
@@ -733,7 +772,7 @@ function drawLoop() {
     });
   }
   // waveform
-  const m = s.mono, per = m.length / W;
+  const m = (!S.fxDry && s.wetMono) || s.mono, per = m.length / W;
   g.fillStyle = "#d9d6cf";
   for (let px = 0; px < W; px++) {
     const a = Math.floor(px * per), b = Math.min(m.length, Math.floor((px + 1) * per) + 1);
@@ -881,7 +920,7 @@ function playPad(pad) {
   const a = s.cuts[pad - 1], b = pad < s.cuts.length ? s.cuts[pad] : s.length;
   const src = ac().createBufferSource();
   const rate = 2 ** (s.tune / 12);
-  src.buffer = s.buffer;
+  src.buffer = playBuf(s);
   src.playbackRate.value = rate;
   src.connect(ac().destination);
   src.start(0, a / SR, (b - a) / SR);
@@ -911,19 +950,36 @@ function toggleLoop() {
   if (!s || !s.buffer) return;
   stopVoices();
   songAudio.pause();
-  const src = ac().createBufferSource();
   const rate = 2 ** (s.tune / 12);
-  src.buffer = s.buffer;
-  src.loop = true;
-  src.playbackRate.value = rate;
-  src.connect(ac().destination);
-  src.start();
-  S.loopVoice = { src, rate, t0: ac().currentTime, loop: true };
+  S.loopVoice = { ...loopSource(playBuf(s), rate, 0, 0), rate, t0: ac().currentTime, loop: true };
   $("#playLoop").textContent = "❚❚";
   $("#playLoop").classList.add("on");
   tick();
 }
 $("#playLoop").onclick = toggleLoop;
+
+function loopSource(buffer, rate, offset, fade) {
+  const src = ac().createBufferSource(), gain = ac().createGain(), now = ac().currentTime;
+  src.buffer = buffer;
+  src.loop = true;
+  src.playbackRate.value = rate;
+  src.connect(gain).connect(ac().destination);
+  if (fade) { gain.gain.setValueAtTime(0, now); gain.gain.linearRampToValueAtTime(1, now + fade); }
+  src.start(0, offset);
+  return { src, gain };
+}
+
+// the effects changed while the loop plays: carry on from the same spot in the new render
+function swapLoopBuffer() {
+  const v = S.loopVoice, s = S.sample;
+  if (!v || !s || !s.buffer || v.src.buffer === playBuf(s)) return;
+  const fade = 0.02, now = ac().currentTime, buf = playBuf(s);
+  const offset = (((now - v.t0) * v.rate) % buf.duration + buf.duration) % buf.duration;
+  v.gain.gain.setValueAtTime(1, now);
+  v.gain.gain.linearRampToValueAtTime(0, now + fade);
+  try { v.src.stop(now + fade); } catch {}
+  Object.assign(v, loopSource(buf, v.rate, offset, fade));
+}
 
 function stopLoopVoice() {
   if (S.loopVoice) { try { S.loopVoice.src.stop(); } catch {} S.loopVoice = null; }
@@ -950,6 +1006,384 @@ function tick() {
   requestAnimationFrame(frame);
 }
 
+// ------------------------------------------------------------------ effects
+// Each sample has its own effects. They're rendered in the browser into a "wet" copy of the
+// loop; the pads and the loop play that copy, and the export prints that same render into the
+// WAV, so the kit sounds like what you heard. They come before tune, as the MPC pitches the
+// printed WAV. The loop is rendered as if it had been playing round already, so the reverb tail
+// and the compressor carry over from its end into its start, like resampling a running loop.
+
+const LOG = (lo, hi) => ({ to: (v) => lo * (hi / lo) ** v, from: (x) => Math.log(x / lo) / Math.log(hi / lo) });
+const LIN = (lo, hi) => ({ to: (v) => lo + (hi - lo) * v, from: (x) => (x - lo) / (hi - lo) });
+const fmtHz = (x) => (x >= 1000 ? `${+(x / 1000).toFixed(x < 10000 ? 1 : 0)}k` : `${Math.round(x)}`);
+const fmtDb = (x) => `${x > 0.05 ? "+" : ""}${x.toFixed(1)}`;
+const fmtPct = (x) => `${Math.round(x)}%`;
+
+const FX = [
+  { id: "hp", name: "Hi-pass", knobs: [
+    { id: "freq", name: "Freq", scale: LOG(20, 2000), def: 120, fmt: fmtHz },
+    { id: "res", name: "Res", scale: LIN(0, 100), def: 0, fmt: fmtPct }] },
+  { id: "lp", name: "Lo-pass", knobs: [
+    { id: "freq", name: "Freq", scale: LOG(200, 20000), def: 4000, fmt: fmtHz },
+    { id: "res", name: "Res", scale: LIN(0, 100), def: 0, fmt: fmtPct }] },
+  { id: "eq", name: "EQ", knobs: [
+    { id: "low", name: "Low", scale: LIN(-12, 12), def: 0, fmt: fmtDb },
+    { id: "mid", name: "Mid", scale: LIN(-12, 12), def: 0, fmt: fmtDb },
+    { id: "midf", name: "Mid Hz", scale: LOG(200, 6000), def: 1000, fmt: fmtHz },
+    { id: "high", name: "High", scale: LIN(-12, 12), def: 0, fmt: fmtDb }] },
+  { id: "trans", name: "Transient", knobs: [
+    { id: "attack", name: "Attack", scale: LIN(-100, 100), def: 30, fmt: (x) => `${x > 0.5 ? "+" : ""}${Math.round(x)}%` },
+    { id: "sustain", name: "Sustain", scale: LIN(-100, 100), def: 0, fmt: (x) => `${x > 0.5 ? "+" : ""}${Math.round(x)}%` }] },
+  { id: "comp", name: "Comp", knobs: [
+    { id: "thr", name: "Thresh", scale: LIN(-48, 0), def: -18, fmt: (x) => `${Math.round(x)}dB` },
+    { id: "ratio", name: "Ratio", scale: LOG(1, 20), def: 4, fmt: (x) => `${x.toFixed(x < 10 ? 1 : 0)}:1` },
+    { id: "att", name: "Attack", scale: LOG(1, 100), def: 10, fmt: (x) => `${x.toFixed(x < 10 ? 1 : 0)}ms` },
+    { id: "rel", name: "Release", scale: LOG(30, 1000), def: 150, fmt: (x) => `${Math.round(x)}ms` }] },
+  { id: "verb", name: "Reverb", knobs: [
+    { id: "size", name: "Size", scale: LOG(0.2, 5), def: 1.5, fmt: (x) => `${x.toFixed(1)}s` },
+    { id: "tone", name: "Tone", scale: LOG(1000, 16000), def: 6000, fmt: fmtHz },
+    { id: "mix", name: "Mix", scale: LIN(0, 100), def: 20, fmt: fmtPct }] },
+  { id: "clip", name: "Clipper", knobs: [
+    { id: "drive", name: "Drive", scale: LIN(0, 24), def: 6, fmt: (x) => `+${x.toFixed(1)}` },
+    { id: "ceil", name: "Ceiling", scale: LIN(-12, 0), def: -1, fmt: fmtDb },
+    { id: "soft", name: "Soft", scale: LIN(0, 100), def: 0, fmt: fmtPct }] },
+];
+
+// a sample's effects, filled in with the defaults (older kept samples have none: all off)
+function fxOf(s) {
+  const fx = s.fx || {};
+  for (const m of FX) {
+    fx[m.id] = { on: false, ...Object.fromEntries(m.knobs.map((k) => [k.id, k.def])), ...(fx[m.id] || {}) };
+  }
+  // the chain order, set by dragging the modules: every module once (one added later goes last)
+  const ids = FX.map((m) => m.id), order = (fx.order || []).filter((id, i, a) => ids.includes(id) && a.indexOf(id) === i);
+  fx.order = [...order, ...ids.filter((id) => !order.includes(id))];
+  return (s.fx = fx);
+}
+const FX_BY_ID = Object.fromEntries(FX.map((m) => [m.id, m]));
+const fxActive = (fx) => !!fx && FX.some((m) => fx[m.id] && fx[m.id].on);
+const copyFx = (fx) => (fx ? JSON.parse(JSON.stringify(fx)) : undefined);
+const resDb = (r) => -3 + r * 0.18;   // filter resonance: 0% flat (Butterworth), 100% a +15 dB peak
+
+// reverb: decaying stereo noise, the same for the same size every time
+const irCache = new Map();
+function reverbIR(size) {
+  const key = size.toFixed(2);
+  if (!irCache.has(key)) {
+    const n = Math.max(1, Math.round(size * SR)), chans = [];
+    for (let c = 0; c < 2; c++) {
+      let seed = 0x9e3779b9 + c * 7919;
+      const rand = () => {   // mulberry32
+        seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      const d = new Float32Array(n);
+      let energy = 0;
+      for (let i = 0; i < n; i++) {
+        d[i] = (rand() * 2 - 1) * Math.exp((-6.9 * i) / n) * Math.min(1, i / (0.004 * SR));   // -60 dB at the end
+        energy += d[i] * d[i];
+      }
+      const k = 1 / Math.sqrt(energy || 1);
+      for (let i = 0; i < n; i++) d[i] *= k;
+      chans.push(d);
+    }
+    if (irCache.size > 8) irCache.delete(irCache.keys().next().value);
+    irCache.set(key, chans);
+  }
+  return irCache.get(key);
+}
+
+// clipper curve over -K..K (scaled into the shaper's -1..1): straight up to the knee, then flat
+// at 1 (hard) or bending over into it (soft: the knee starts lower and tanh rounds it off)
+const CLIP_K = 4, clipCurves = new Map();
+function clipCurve(soft) {
+  const key = soft.toFixed(3);
+  if (!clipCurves.has(key)) {
+    const n = 8193, d = new Float32Array(n), knee = 1 - soft;
+    for (let i = 0; i < n; i++) {
+      const t = CLIP_K * ((2 * i) / (n - 1) - 1), a = Math.abs(t);
+      const y = a <= knee ? a : soft > 0 ? knee + soft * Math.tanh((a - knee) / soft) : 1;
+      d[i] = Math.sign(t) * y;
+    }
+    if (clipCurves.size > 8) clipCurves.delete(clipCurves.keys().next().value);
+    clipCurves.set(key, d);
+  }
+  return clipCurves.get(key);
+}
+
+// transient shaper: two envelope pairs on the louder channel (so the stereo image holds still).
+// Attack: a fast and a slow envelope, released alike; the fast one runs ahead of the slow one
+// only on a hit. Sustain: the same attack, released fast and slow; the slow one stays above
+// only in the tail. Their difference in dB, times the knob, is the gain (at most +-24 dB).
+const TRANSIENT_JS = `
+class Transient extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: "attack", defaultValue: 0 }, { name: "sustain", defaultValue: 0 }]; }
+  constructor() {
+    super();
+    const k = (ms) => Math.exp(-1000 / (ms * sampleRate));
+    this.k = { fast: k(0.5), slow: k(20), rel: k(60), relFast: k(30), relSlow: k(400) };
+    this.e = [0, 0, 0, 0];
+  }
+  process(inputs, outputs, p) {
+    const inp = inputs[0], out = outputs[0], k = this.k, e = this.e;
+    if (!inp.length) return true;
+    const A = p.attack[0] / 100, Su = p.sustain[0] / 100, tiny = 1e-6;
+    const follow = (i, x, att, rel) => { const c = x > e[i] ? att : rel; e[i] = c * e[i] + (1 - c) * x; return e[i]; };
+    for (let n = 0; n < inp[0].length; n++) {
+      let x = 0;
+      for (const ch of inp) x = Math.max(x, Math.abs(ch[n]));
+      const hit = 20 * Math.log10((follow(0, x, k.fast, k.rel) + tiny) / (follow(1, x, k.slow, k.rel) + tiny));
+      const tail = 20 * Math.log10((follow(2, x, k.fast, k.relSlow) + tiny) / (follow(3, x, k.fast, k.relFast) + tiny));
+      const g = 10 ** (Math.max(-24, Math.min(24, A * hit + Su * tail)) / 20);
+      for (let c = 0; c < out.length; c++) out[c][n] = (inp[c] || inp[0])[n] * g;
+    }
+    return true;
+  }
+}
+registerProcessor("transient", Transient);`;
+const TRANSIENT_URL = URL.createObjectURL(new Blob([TRANSIENT_JS], { type: "application/javascript" }));
+
+async function renderWet(dry, fx) {
+  const len = dry.length, nch = dry.numberOfChannels;
+  const warm = 0.05 + (fx.verb.on ? fx.verb.size : 0) + (fx.comp.on ? (3 * fx.comp.rel) / 1000 : 0) + (fx.trans.on ? 1.2 : 0);
+  const passes = 1 + Math.ceil((warm * SR) / len);
+  const ctx = new OfflineAudioContext(nch, len * passes, SR);
+  if (fx.trans.on) await ctx.audioWorklet.addModule(TRANSIENT_URL);
+  const src = ctx.createBufferSource();
+  src.buffer = dry;
+  src.loop = true;
+  let node = src;
+  const add = (n) => { node.connect(n); node = n; };
+  const biquad = (type, freq, q, gain) => {
+    const b = ctx.createBiquadFilter();
+    b.type = type; b.frequency.value = freq;
+    if (q != null) b.Q.value = q;
+    if (gain != null) b.gain.value = gain;
+    add(b);
+  };
+  const stage = {
+    hp: () => biquad("highpass", fx.hp.freq, resDb(fx.hp.res)),
+    lp: () => biquad("lowpass", fx.lp.freq, resDb(fx.lp.res)),
+    eq: () => {
+      biquad("lowshelf", 120, null, fx.eq.low);
+      biquad("peaking", fx.eq.midf, 1, fx.eq.mid);
+      biquad("highshelf", 8000, null, fx.eq.high);
+    },
+    trans: () => {
+      const t = new AudioWorkletNode(ctx, "transient", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [nch],
+        channelCount: nch, channelCountMode: "explicit", parameterData: { attack: fx.trans.attack, sustain: fx.trans.sustain } });
+      add(t);
+    },
+    comp: () => {
+      const c = ctx.createDynamicsCompressor();
+      c.threshold.value = fx.comp.thr; c.knee.value = 6; c.ratio.value = fx.comp.ratio;
+      c.attack.value = fx.comp.att / 1000; c.release.value = fx.comp.rel / 1000;
+      add(c);
+    },
+    verb: () => {
+      const out = ctx.createGain(), dryG = ctx.createGain(), wetG = ctx.createGain();
+      const conv = ctx.createConvolver(), tone = ctx.createBiquadFilter();
+      const ir = ctx.createBuffer(2, reverbIR(fx.verb.size)[0].length, SR);
+      reverbIR(fx.verb.size).forEach((d, c) => ir.copyToChannel(d, c));
+      conv.normalize = false; conv.buffer = ir;
+      tone.type = "lowpass"; tone.frequency.value = fx.verb.tone;
+      dryG.gain.value = 1 - fx.verb.mix / 100;
+      wetG.gain.value = fx.verb.mix / 100;
+      node.connect(dryG).connect(out);
+      node.connect(conv).connect(tone).connect(wetG).connect(out);
+      node = out;
+    },
+    clip: () => {
+      const ceil = 10 ** (fx.clip.ceil / 20);
+      const pre = ctx.createGain(), shaper = ctx.createWaveShaper(), post = ctx.createGain();
+      pre.gain.value = 10 ** (fx.clip.drive / 20) / (ceil * CLIP_K);
+      shaper.curve = clipCurve(fx.clip.soft / 100);
+      shaper.oversample = "4x";
+      post.gain.value = ceil;
+      add(pre); add(shaper); add(post);
+    },
+  };
+  const chain = fx.order.filter((id) => fx[id].on);
+  for (const id of chain) stage[id]();
+  node.connect(ctx.destination);
+  src.start();
+  const r = await ctx.startRendering();
+  // the last time round; scaled down only if it would clip, as the export does
+  const out = new AudioBuffer({ numberOfChannels: nch, length: len, sampleRate: SR });
+  let peak = 0;
+  const parts = [];
+  for (let c = 0; c < nch; c++) {
+    const d = r.getChannelData(c).slice(len * (passes - 1));
+    for (let i = 0; i < len; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; }
+    parts.push(d);
+  }
+  // with the clipper last, hold its ceiling exactly (oversampling lets peaks overshoot a little)
+  const ceil = chain[chain.length - 1] === "clip" ? 10 ** (fx.clip.ceil / 20) : Infinity;
+  if (peak > ceil) peak = ceil;
+  const k = peak > 0.999 ? 0.999 / peak : 1, fade = Math.min(len, Math.round(0.003 * SR));
+  parts.forEach((d, c) => {
+    if (ceil < Infinity) for (let i = 0; i < len; i++) d[i] = Math.max(-ceil, Math.min(ceil, d[i]));
+    if (k !== 1) for (let i = 0; i < len; i++) d[i] *= k;
+    // the same 3 ms fade the dry loop ends with: a reverb tail mustn't click when the last pad stops
+    for (let i = 0; i < fade; i++) d[len - fade + i] *= 1 - i / Math.max(1, fade - 1);
+    out.copyToChannel(d, c);
+  });
+  return out;
+}
+
+// "on 0" with effects: reverb, comp and clipper can leave audio where a cut was silent, and the
+// pad would click. Only at those cuts, a 0.5 ms fade into the cut and out of it (the dry loop's
+// cuts, and cuts the effects left quiet, stay as they are).
+const CUT_FADE = Math.round(0.0005 * SR);   // "quiet" is QUIET, the same as for "on 0"
+function withCutFades(buf, cuts) {
+  const out = new AudioBuffer({ numberOfChannels: buf.numberOfChannels, length: buf.length, sampleRate: SR });
+  const chans = [];
+  for (let c = 0; c < buf.numberOfChannels; c++) chans.push(buf.getChannelData(c).slice());
+  for (const cut of cuts) {
+    if (cut < 0 || cut >= buf.length || chans.every((d) => Math.abs(d[cut]) <= QUIET)) continue;
+    for (const d of chans) {
+      for (let i = 0; i < CUT_FADE && cut + i < d.length; i++) d[cut + i] *= i / CUT_FADE;
+      for (let i = 1; i <= CUT_FADE && cut - i >= 0 && cut > 0; i++) d[cut - i] *= (i - 1) / CUT_FADE;
+    }
+  }
+  chans.forEach((d, c) => out.copyToChannel(d, c));
+  return out;
+}
+
+// what the pads and the loop play: the wet render (with its cut fades), unless there's none yet
+// or "dry" is on
+function playBuf(s) {
+  if (S.fxDry || !s.wet) return s.buffer;
+  const key = s.zero && s.cuts ? s.cuts.join(",") : "";
+  if (s.wetPlay && s.wetPlayFrom === s.wet && s.wetPlayKey === key) return s.wetPlay;
+  s.wetPlay = key ? withCutFades(s.wet, s.cuts) : s.wet;
+  s.wetPlayFrom = s.wet; s.wetPlayKey = key;
+  return s.wetPlay;
+}
+
+let wetBusy = false, wetAgain = false;
+async function updateWet() {
+  if (wetBusy) { wetAgain = true; return; }   // one render at a time; the latest settings win
+  wetBusy = true;
+  try {
+    do {
+      wetAgain = false;
+      const s = S.sample;
+      if (!s || !s.buffer) break;
+      const dry = s.buffer, fx = copyFx(fxOf(s));
+      const wet = fxActive(fx) ? await renderWet(dry, fx) : null;
+      if (S.sample !== s || s.buffer !== dry) continue;
+      s.wet = wet;
+      s.wetMono = wet && monoOf(wet);
+      if (!wetAgain) { swapLoopBuffer(); drawLoop(); }
+    } while (wetAgain);
+  } catch (e) { console.error(e); toast(`Effects: ${e.message}`, true); }
+  finally { wetBusy = false; }
+}
+
+function renderFx() {
+  const s = S.sample, rack = $("#fxRack");
+  const fx = fxOf(s);
+  rack.innerHTML = "";
+  rack.style.setProperty("--kc", COLOR[s.kind]);
+  fx.order.forEach((id, pos) => {
+    const m = FX_BY_ID[id];
+    const mod = document.createElement("div");
+    mod.className = "fxmod" + (fx[m.id].on ? " on" : "");
+    mod.dataset.id = id;
+    const name = document.createElement("div");
+    name.className = "fxname";
+    name.innerHTML = `<span class="grip">⠿</span><span class="pos">${pos + 1}</span><i></i>${m.name}`;
+    name.title = `Click to turn ${m.name.toLowerCase()} on or off; drag to move it in the chain`;
+    name.draggable = true;
+    name.ondragstart = (e) => {
+      S.fxDrag = id;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", id);
+      e.dataTransfer.setDragImage(mod, 20, 12);
+      requestAnimationFrame(() => mod.classList.add("dragging"));
+    };
+    name.ondragend = () => { S.fxDrag = null; renderFx(); };
+    mod.ondragover = (e) => {
+      if (!S.fxDrag || S.fxDrag === id) return;
+      e.preventDefault();
+      const r = mod.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      mod.classList.toggle("dropbefore", !after);
+      mod.classList.toggle("dropafter", after);
+    };
+    mod.ondragleave = () => mod.classList.remove("dropbefore", "dropafter");
+    mod.ondrop = (e) => {
+      e.preventDefault();
+      const from = S.fxDrag, after = mod.classList.contains("dropafter");
+      if (!from || from === id) return;
+      const order = fx.order.filter((x) => x !== from);
+      order.splice(order.indexOf(id) + (after ? 1 : 0), 0, from);
+      fx.order = order;
+      S.fxDrag = null;
+      renderFx();
+      if (fxActive(fx)) updateWet();
+    };
+    name.onclick = () => { fx[m.id].on = !fx[m.id].on; mod.classList.toggle("on", fx[m.id].on); updateWet(); };
+    const knobs = document.createElement("div");
+    knobs.className = "knobs";
+    for (const k of m.knobs) knobs.appendChild(knobEl(fx, m, k, mod));
+    mod.append(name, knobs);
+    rack.appendChild(mod);
+  });
+  $("#fxDry").classList.toggle("on", !!S.fxDry);
+}
+
+function knobEl(fx, m, k, mod) {
+  const el = document.createElement("div");
+  el.className = "knob";
+  el.title = `${m.name} ${k.name.toLowerCase()}: drag up or down (shift for fine), double-click to reset`;
+  el.innerHTML = `<div class="dial"><b></b></div><span class="kname">${k.name}</span><span class="kval"></span>`;
+  const clamp = (v) => Math.max(0, Math.min(1, v));
+  const show = () => {
+    el.style.setProperty("--v", clamp(k.scale.from(fx[m.id][k.id])));
+    el.querySelector(".kval").textContent = k.fmt(fx[m.id][k.id]);
+  };
+  const set = (v) => {
+    fx[m.id][k.id] = +k.scale.to(clamp(v)).toPrecision(4);
+    if (!fx[m.id].on) { fx[m.id].on = true; mod.classList.add("on"); }   // touching a knob turns it on
+    show();
+    updateWet();
+  };
+  let drag = null;
+  el.onpointerdown = (e) => {
+    el.setPointerCapture(e.pointerId);
+    drag = { y: e.clientY, v: clamp(k.scale.from(fx[m.id][k.id])) };
+  };
+  el.onpointermove = (e) => {
+    if (!drag || e.clientY === drag.y) return;
+    set(drag.v + (drag.y - e.clientY) / (e.shiftKey ? 800 : 160));
+  };
+  el.onpointerup = el.onpointercancel = () => { drag = null; };
+  el.ondblclick = () => set(k.scale.from(k.def));
+  el.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    set(clamp(k.scale.from(fx[m.id][k.id])) - Math.sign(e.deltaY) * (e.shiftKey ? 0.005 : 0.025));
+  }, { passive: false });
+  show();
+  return el;
+}
+
+$("#fxDry").onclick = () => {
+  S.fxDry = !S.fxDry;
+  $("#fxDry").classList.toggle("on", S.fxDry);
+  swapLoopBuffer();
+  if (S.sample) drawLoop();
+};
+$("#fxReset").onclick = () => {
+  const s = S.sample;
+  if (!s) return;
+  s.fx = undefined;
+  renderFx();
+  updateWet();
+};
+
 // ------------------------------------------------------------------ keep & export
 
 function keep() {
@@ -958,7 +1392,7 @@ function keep() {
   const snap = { song: s.song, name: s.name, kind: s.kind, start: s.start, end: s.end, source: s.source,
                  n: s.cuts.length, mode: s.mode, tune: s.tune, cuts: [...s.cuts], length: s.length, zero: !!s.zero,
                  loopBeats: s.loopBeats, edited: s.edited, found: s.found, title: S.song.title,
-                 bars: sampleBars(s) };
+                 bars: sampleBars(s), fx: fxActive(s.fx) ? copyFx(s.fx) : undefined };
   const was = S.kept.has(keyOf(s));
   S.kept.set(keyOf(s), snap);
   saveKept();
@@ -1002,16 +1436,33 @@ function renderKept() {
     c.className = "chip";
     const nb = k.bars || (S.song && S.song.name === k.song ? sampleBars(k) : 0);
     const bars = nb ? `${nb} bar · ` : "";
-    c.innerHTML = `<i style="background:${COLOR[k.kind]}"></i>${escapeHtml(k.name)} <small>${bars}${k.n} chops${k.tune ? ` · ${k.tune > 0 ? "+" : ""}${k.tune}st` : ""}</small><button title="Remove">×</button>`;
+    c.innerHTML = `<i style="background:${COLOR[k.kind]}"></i>${escapeHtml(k.name)} <small>${bars}${k.n} chops${k.tune ? ` · ${k.tune > 0 ? "+" : ""}${k.tune}st` : ""}${fxActive(k.fx) ? " · fx" : ""}</small><button title="Remove">×</button>`;
     c.title = k.title;
     c.onclick = async (e) => {
       if (e.target.tagName === "BUTTON") { S.kept.delete(key); saveKept(); renderKept(); if (S.song) drawSong(); if (S.sample) renderEditorChrome(); return; }
       if (!S.song || S.song.name !== k.song) await openSong(k.song);
-      openSample({ ...k, cuts: [...k.cuts] }, true);
+      openSample({ ...k, cuts: [...k.cuts], fx: copyFx(k.fx) }, true);
     };
     el.appendChild(c);
   }
   $("#export").disabled = !S.kept.size;
+}
+
+// a kept sample's loop with its effects printed, for the export: the same render the pads play
+async function printedAudio(k) {
+  const q = `start=${k.start}&end=${k.end}&source=${k.source}&zero=${k.zero ? 1 : 0}`;
+  const wav = await (await api(`/api/songs/${encodeURIComponent(k.song)}/loop.wav?${q}`)).arrayBuffer();
+  let wet = await renderWet(await ac().decodeAudioData(wav), fxOf({ fx: copyFx(k.fx) }));
+  if (k.zero) wet = withCutFades(wet, k.cuts);
+  const n = wet.length, all = new Float32Array(n * wet.numberOfChannels);
+  for (let c = 0; c < wet.numberOfChannels; c++) all.set(wet.getChannelData(c), c * n);
+  const url = await new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(new Blob([all.buffer]));
+  });
+  return { audio: url.slice(url.indexOf(",") + 1), channels: wet.numberOfChannels };
 }
 
 async function loadDestinations() {
@@ -1026,13 +1477,19 @@ $("#export").onclick = async () => {
   const bySong = new Map();
   for (const k of S.kept.values()) {
     if (!bySong.has(k.song)) bySong.set(k.song, []);
-    bySong.get(k.song).push({ name: k.name, kind: k.kind, start: k.start, end: k.end, source: k.source, cuts: k.cuts, tune: k.tune, zero: !!k.zero });
+    bySong.get(k.song).push(k);
   }
   $("#export").disabled = true;
   $("#export").textContent = "Exporting…";
   try {
     let count = 0, folder = "";
-    for (const [song, samples] of bySong) {
+    for (const [song, kept] of bySong) {
+      const samples = [];
+      for (const k of kept) {
+        const one = { name: k.name, kind: k.kind, start: k.start, end: k.end, source: k.source, cuts: k.cuts, tune: k.tune, zero: !!k.zero };
+        if (fxActive(k.fx)) Object.assign(one, await printedAudio(k));
+        samples.push(one);
+      }
       const r = await (await api("/api/export", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ song, dest, samples }),

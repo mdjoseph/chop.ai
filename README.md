@@ -4,7 +4,7 @@ Feed it a song, get back drum breaks, melodies, bass lines and vocal phrases, ea
 bar line and chopped into pieces for the MPC. There's a command-line tool (`chop`) and a web app
 that runs on your own computer (`chop-ui`).
 
-![chop.ai: a song zoomed in, with lanes of found breaks, melody, bass and vocals, a break open in the editor with its chops and MPC pads, and kept samples in the tray](docs/screenshot.png)
+![chop.ai: a song zoomed in, with lanes of found breaks, melody, bass and vocals, a break open in the editor with its chops, effects rack and MPC pads, and kept samples in the tray](docs/screenshot.png)
 
 ## Install
 
@@ -54,6 +54,7 @@ chop *.mp3                                        # a whole folder
     <song>-brk1-loop.wav        the whole loop, starts just ahead of the first hit
     <song>-brk1-8.xpm           MPC drum kit: chops on A01-A08, whole loop on B01
   mel1 2bar 92bpm stem/
+  mel2 4bar 92bpm mix fx/       effects printed in (web app)
   bas1 ...
   vox1 ...
 ```
@@ -149,7 +150,8 @@ drop songs onto it and press Analyse (about 3 minutes a song, one at a time in t
 Songs are kept in one folder per day they were added (`2026-12-05/`), shown as dated folders
 you can open and close, newest first. A song copied straight into the library folder gets filed
 under the day it arrived, and dropping in a song that's already there doesn't make a copy.
-A song that's been analysed opens instantly.
+A song that's been analysed opens instantly. Hover a song and click × to delete it: that removes
+the file and its analysis (exported kits stay).
 
 - **Lanes**: breaks, melody, bass, vocals across the whole song. Bright bars are where that part
   plays alone on the record; dim bars only exist as a stem. Boxes are the samples it found.
@@ -160,10 +162,18 @@ A song that's been analysed opens instantly.
 - **Editor**: source (record or a stem), start/end/move a bar at a time, 4/8/12/16 chops,
   even/on hits/free, tune. Drag a chop line to move it (it snaps back to where the audio is at 0). The "on 0" button
   turns that off or on for one sample; new samples always start with it on.
+- **Effects**: hi-pass, lo-pass, EQ, transient shaper, compressor, reverb and clipper, each
+  sample with its own settings. Click a module's name to turn it on; drag a knob up or down
+  (shift for fine, double-click to reset). The modules run in a chain in the order they're
+  numbered: drag one by its header to move it. The effects are printed into the exported WAV,
+  from the same render the pads play, before tune (the MPC pitches the printed WAV). The loop
+  is rendered as if it had been playing round, so a reverb tail runs from its end into its
+  start, like resampling a running loop. With "on 0", a cut the effects left on sound gets a
+  0.5 ms fade so the pad doesn't click. **dry** plays the sample without them, to compare.
 - **Pads**: laid out like the MPC, A01 bottom left. Keys as in the MPC software: Z X C V,
   A S D F, Q W E R, 1 2 3 4. Space plays the loop, Esc stops, P plays the song.
 - **Keep** (K) puts the sample in the tray at the bottom; **Export kits** writes every kept
-  sample, with your chops and tuning, to `~/Music/chops` or a mounted drive (`<drive>/Chops`).
+  sample, with your chops, tuning and effects, to `~/Music/chops` or a mounted drive (`<drive>/Chops`).
   Nothing is written to a drive unless you pick it and press Export. The tray is saved in the
   browser, so it survives reloads and restarts; exporting a sample again replaces its old folder.
 - The page reopens the last song you had open.

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -11,9 +13,23 @@ import soundfile as sf
 SR = 44100
 
 
+@functools.cache
+def ffmpeg() -> str:
+    """ffmpeg on the PATH if there is one, otherwise the copy that comes with imageio-ffmpeg
+    (so Windows needs no separate install)."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+    except ImportError:
+        raise RuntimeError("ffmpeg is needed to read songs: install it, or `pip install imageio-ffmpeg`") from None
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
 def load(path: str | Path) -> np.ndarray:
     """Decode any format ffmpeg understands (mp3, m4a, flac, wav, ...) to stereo float32 at SR."""
-    cmd = ["ffmpeg", "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"]
+    cmd = [ffmpeg(), "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"]
     proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg could not read {path}:\n{proc.stderr.decode(errors='replace')}")

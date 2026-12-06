@@ -17,7 +17,11 @@ dependencies = [
     "fastapi>=0.165.1",
     "uvicorn[standard]>=0.55.0",
     "python-multipart>=0.0.34",
+    "imageio-ffmpeg>=0.6",   # ffmpeg for reading songs where none is installed (Windows)
 ]
+
+[dependency-groups]
+build = ["pyinstaller>=6.10"]   # the one-file app: packaging/chop.spec
 
 [project.scripts]
 chop = "sampler.cli:main"
@@ -40,4 +44,4 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.uv]
-environments = ["sys_platform == 'linux'"]
+environments = ["sys_platform == 'linux'", "sys_platform == 'win32'"]

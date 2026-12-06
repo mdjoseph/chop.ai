@@ -1,0 +1,50 @@
+# Builds the one-file Windows app (chop.ai.exe), checks that it really works by analysing,
+# chopping and exporting a test song with it, and keeps the file:
+#   - every run: under the run's "Artifacts" (signed-in GitHub users can download it)
+#   - a pushed tag like v0.1.0: attached to a GitHub release, a link anyone can download from
+name: Windows app
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to attach the app to a release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install (the versions in uv.lock)
+        run: uv sync --frozen --group build
+
+      - name: Build chop.ai.exe
+        working-directory: packaging
+        run: uv run --frozen pyinstaller chop.spec --noconfirm
+
+      - name: Try it on a test song
+        run: python tools/smoke_test.py packaging/dist/chop.ai.exe "$env:RUNNER_TEMP/smoke"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chop.ai-windows
+          path: packaging/dist/chop.ai.exe
+          retention-days: 30
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:GITHUB_REF_NAME 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release create $env:GITHUB_REF_NAME --title "chop.ai $env:GITHUB_REF_NAME" --notes "Windows app: download chop.ai.exe and double-click it. See the README for details." }
+          gh release upload $env:GITHUB_REF_NAME packaging/dist/chop.ai.exe --clobber

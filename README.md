@@ -8,7 +8,8 @@ that runs on your own computer (`chop-ui`).
 
 ## Install
 
-Needs Linux, [uv](https://docs.astral.sh/uv/) and ffmpeg (`sudo apt install ffmpeg`).
+From source: Linux or Windows, with [uv](https://docs.astral.sh/uv/). ffmpeg is used if installed,
+otherwise a bundled copy.
 
 ```
 git clone git@github.com:mdjoseph/chop.ai.git && cd chop.ai
@@ -18,6 +19,21 @@ uv run chop-ui                # or: uv run chop song.mp3
 
 The first song downloads the separation and beat models once (about 150 MB). Analysing a song
 takes about 3 minutes on a CPU; after that it's cached and opens instantly.
+
+### Windows
+
+Download `chop.ai.exe` from the [releases](https://github.com/mdjoseph/chop.ai/releases) page
+and double-click it. Nothing else to install. It's one big file (about 450 MB) because it carries
+its own Python, PyTorch and everything else it needs; it takes a few seconds to start, then opens the app in
+the browser. The black window that stays open is the app: close it to quit.
+
+Windows will probably warn "Windows protected your PC", because the file isn't signed: click
+**More info**, then **Run anyway**. Songs go in `Music\chop-library`, kits in `Music\chops`, and
+an MPC or SD card plugged in over USB shows up as an export destination.
+
+The `.exe` is built by GitHub on Windows (`.github/workflows/windows.yml`, from
+`packaging/chop.spec`), which also analyses, chops and exports a test song with it
+(`tools/smoke_test.py`) before keeping it.
 
 ## Command line
 

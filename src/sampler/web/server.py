@@ -280,18 +280,39 @@ class ExportIn(BaseModel):
 
 def _home_label(p: Path) -> str:
     """A path as shown in the page: under the home folder it starts with ~."""
-    home, s = str(Path.home()), str(p)
-    return "~" + s[len(home):] if s == home or s.startswith(home + "/") else s
+    try:
+        rest = p.relative_to(Path.home())
+    except ValueError:
+        return str(p)
+    return "~" if rest == Path(".") else "~" + os.sep + str(rest)
+
+
+def _drives() -> list[tuple[str, Path]]:
+    """Mounted drives a kit could go to, like the MPC's SD card or USB drive: (name, root)."""
+    if os.name == "nt":
+        import ctypes
+        import string
+
+        k32 = ctypes.windll.kernel32
+        out = []
+        mask = k32.GetLogicalDrives()
+        for i, letter in enumerate(string.ascii_uppercase):
+            root = f"{letter}:\\"
+            if mask >> i & 1 and k32.GetDriveTypeW(root) == 2:   # DRIVE_REMOVABLE: SD cards, USB sticks
+                buf = ctypes.create_unicode_buffer(261)
+                k32.GetVolumeInformationW(root, buf, 261, None, None, None, None, 0)
+                out.append((f"{buf.value or 'USB'} ({letter}:)", Path(root)))
+        return out
+    media = Path("/run/media") / os.environ.get("USER", "")
+    return [(m.name, m) for m in sorted(media.iterdir())] if media.is_dir() else []
 
 
 def _destinations() -> list[dict]:
     out = str(cfg.out)
     dests = [{"label": _home_label(cfg.out), "path": out}]
-    media = Path("/run/media") / os.environ.get("USER", "")
-    if media.is_dir():
-        for m in sorted(media.iterdir()):
-            if m.is_dir() and os.access(m, os.W_OK):
-                dests.append({"label": f"{m.name} drive / Chops", "path": str(m / "Chops")})
+    for name, root in _drives():
+        if root.is_dir() and os.access(root, os.W_OK):
+            dests.append({"label": f"{name} drive / Chops", "path": str(root / "Chops")})
     return dests
 
 
@@ -354,9 +375,18 @@ def main() -> None:
     os.environ.setdefault("HF_HUB_VERBOSITY", "error")
     os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
 
+    import socket
+
     import uvicorn
 
     url = f"http://127.0.0.1:{args.port}/"
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", args.port)) == 0:
+            # already running (opened twice): show that one instead of failing
+            print(f"chop.ai is already running on {url}")
+            if not args.no_browser:
+                webbrowser.open(url)
+            return
     if not args.no_browser:
         threading.Thread(target=lambda: (time.sleep(1.2), webbrowser.open(url)), daemon=True).start()
     print(f"chop.ai on {url}  (library: {cfg.library})")

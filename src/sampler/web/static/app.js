@@ -195,6 +195,9 @@ async function openSong(name) {
     const d = await (await api(`/api/songs/${encodeURIComponent(name)}`)).json();
     d.barEdges = [...new Set(d.bars.flatMap((b) => [b.start, b.end]))].sort((a, b) => a - b);
     S.song = d;
+    S.view = null;
+    d.wave = overviewPeaks(d.peaks, d.duration);
+    loadDetail(d);
     history.replaceState(null, "", "#" + encodeURIComponent(name));
     localStorage.setItem("chop.song", name);
     songAudio.src = `/api/songs/${encodeURIComponent(name)}/audio`;
@@ -217,11 +220,13 @@ function sampleFromPick(p) {
            n: p.chops, mode: "grid", tune: 0, found: true };
 }
 
-const tx = (t, W) => LABEL_W + (t / S.song.duration) * (W - LABEL_W);
-const xt = (x, W) => ((x - LABEL_W) / (W - LABEL_W)) * S.song.duration;
+// the part of the song the overview shows: all of it, or a zoomed-in stretch (S.view)
+const view = () => S.view || { t0: 0, t1: S.song.duration };
+const tx = (t, W) => { const v = view(); return LABEL_W + ((t - v.t0) / (v.t1 - v.t0)) * (W - LABEL_W); };
+const xt = (x, W) => { const v = view(); return v.t0 + ((x - LABEL_W) / (W - LABEL_W)) * (v.t1 - v.t0); };
 
 function sizeCanvases() {
-  for (const id of ["wave", "lanes", "loop"]) {
+  for (const id of ["wave", "lanes", "loop", "scroll"]) {
     const c = $("#" + id);
     const w = c.clientWidth || c.parentElement.clientWidth;
     const h = +c.getAttribute("height");
@@ -250,6 +255,8 @@ function drawSong() {
   const W = wc.width / dpr, H = wc.height / dpr;
   w.setTransform(dpr, 0, 0, dpr, 0, 0);
   w.clearRect(0, 0, W, H);
+  w.save();
+  w.beginPath(); w.rect(LABEL_W, 0, W - LABEL_W, H); w.clip();
   if (S.sample && S.sample.song === d.name) {
     const x0 = tx(d.beats[S.sample.start], W), x1 = tx(d.beats[S.sample.end], W);
     w.fillStyle = COLOR[S.sample.kind] + "33";
@@ -261,33 +268,36 @@ function drawSong() {
     w.strokeStyle = i % 8 === 0 ? "#ffffff26" : i % 4 === 0 ? "#ffffff14" : "#ffffff08";
     w.beginPath(); w.moveTo(x, 0); w.lineTo(x, H); w.stroke();
   });
-  const mid = H / 2, n = d.peaks.length, cols = W - LABEL_W;
+  const mid = H / 2, cols = W - LABEL_W;
   w.fillStyle = "#c9c7c1";
-  for (let px = 0; px < cols; px++) {
-    const a = Math.floor((px / cols) * n), b = Math.max(a + 1, Math.floor(((px + 1) / cols) * n));
-    let lo = 0, hi = 0;
-    for (let k = a; k < b; k++) { lo = Math.min(lo, d.peaks[k][0]); hi = Math.max(hi, d.peaks[k][1]); }
-    w.fillRect(LABEL_W + px, mid - hi * mid * 0.95, 1, Math.max(1, (hi - lo) * mid * 0.95));
-  }
-  w.fillStyle = css("--dim");
-  w.font = `11px ${css("--mono")}`;
-  w.fillText("song", 6, mid + 4);
+  drawPeaks(w, d.detail || d.wave, LABEL_W, cols, mid, mid * 0.95, (px) => xt(LABEL_W + px, W));
   if (songAudio.src && !isNaN(songAudio.duration)) {
     const x = tx(songAudio.currentTime, W);
     w.fillStyle = css("--accent");
     w.fillRect(x - 1, 0, 2, H);
   }
+  w.restore();
+  w.fillStyle = css("--dim");
+  w.font = `11px ${css("--mono")}`;
+  w.fillText("song", 6, mid + 4);
 
   // ---- lanes
   const lc = $("#lanes"), l = lc.getContext("2d");
   const LW = lc.width / dpr, LH = lc.height / dpr, rowH = LH / KINDS.length;
   l.setTransform(dpr, 0, 0, dpr, 0, 0);
   l.clearRect(0, 0, LW, LH);
+  l.fillStyle = css("--dim");
+  l.font = `12px system-ui`;
+  KINDS.forEach((kind, r) => l.fillText(LANE_NAME[kind], 6, r * rowH + rowH / 2 + 4));
+  l.save();
+  l.beginPath(); l.rect(LABEL_W, 0, LW - LABEL_W, LH); l.clip();
+  const { t0, t1 } = view();
   KINDS.forEach((kind, r) => {
     const y = r * rowH;
     l.fillStyle = "#ffffff05";
     l.fillRect(LABEL_W, y + 2, LW - LABEL_W, rowH - 4);
     for (const b of d.bars) {
+      if (d.beats[b.end] < t0 || d.beats[b.start] > t1) continue;
       const q = b.quality[kind];
       const x0 = tx(d.beats[b.start], LW), x1 = tx(d.beats[b.end], LW);
       const a = q < 0.3 ? q * 0.18 : (b.mix[kind] ? 0.95 : 0.4) * Math.min(1, 0.35 + q);
@@ -296,9 +306,6 @@ function drawSong() {
       l.fillRect(x0 + 0.5, y + 5, Math.max(1, x1 - x0 - 1), rowH - 10);
     }
     l.globalAlpha = 1;
-    l.fillStyle = css("--dim");
-    l.font = `12px system-ui`;
-    l.fillText(LANE_NAME[kind], 6, y + rowH / 2 + 4);
   });
   // boxes for samples
   for (const s of laneSamples()) {
@@ -315,9 +322,12 @@ function drawSong() {
     const label = s.name + (kept ? " ●" : "");
     l.font = `600 10px ${css("--mono")}`;
     const tw = l.measureText(label).width + 6;
-    l.fillRect(x0 + 2, y + 3, tw, 13);
-    l.fillStyle = kept ? css("--accent") : "#fff";
-    l.fillText(label, x0 + 5, y + 13);
+    const lx = Math.max(x0, LABEL_W);              // keep the name in view when the box starts off screen
+    if (lx + 8 < x1) {
+      l.fillRect(lx + 2, y + 3, tw, 13);
+      l.fillStyle = kept ? css("--accent") : "#fff";
+      l.fillText(label, lx + 5, y + 13);
+    }
   }
   // a selection being dragged out
   if (S.drag && S.drag.type === "lane") {
@@ -334,6 +344,130 @@ function drawSong() {
     l.fillStyle = css("--accent");
     l.fillRect(tx(songAudio.currentTime, LW) - 0.5, 0, 1, LH);
   }
+  l.restore();
+  drawScroll();
+}
+
+// ---- waveform data: the coarse peaks that come with the song, then a detailed copy for zooming
+
+function overviewPeaks(pairs, duration) {
+  const lo = new Float32Array(pairs.length), hi = new Float32Array(pairs.length);
+  pairs.forEach(([a, b], i) => { lo[i] = a; hi[i] = b; });
+  return { rate: pairs.length / duration, lo, hi };
+}
+
+async function loadDetail(d) {
+  try {
+    const r = await api(`/api/songs/${encodeURIComponent(d.name)}/peaks`);
+    const rate = +r.headers.get("X-Peak-Rate");
+    const raw = new Int8Array(await r.arrayBuffer());
+    const n = raw.length >> 1, lo = new Float32Array(n), hi = new Float32Array(n);
+    for (let i = 0; i < n; i++) { lo[i] = raw[2 * i] / 127; hi[i] = raw[2 * i + 1] / 127; }
+    if (S.song !== d) return;
+    d.detail = { rate, lo, hi };
+    drawSong();
+  } catch (e) { console.error(e); }   // the coarse waveform still works
+}
+
+function drawPeaks(g, P, x0, cols, mid, amp, timeAt) {
+  // one column per pixel: the loudest swing of the peaks that fall in that pixel's time
+  const n = P.lo.length;
+  for (let px = 0; px < cols; px++) {
+    let a = Math.floor(timeAt(px) * P.rate), b = Math.max(a + 1, Math.floor(timeAt(px + 1) * P.rate));
+    if (b <= 0 || a >= n) continue;
+    a = Math.max(0, a); b = Math.min(n, b);
+    let lo = 0, hi = 0;
+    for (let k = a; k < b; k++) { if (P.lo[k] < lo) lo = P.lo[k]; if (P.hi[k] > hi) hi = P.hi[k]; }
+    g.fillRect(x0 + px, mid - hi * amp, 1, Math.max(1, (hi - lo) * amp));
+  }
+}
+
+// ---- zoom: scroll over the overview to zoom, shift+scroll (or sideways) to move, or the bar below
+
+const MIN_SPAN = 2;   // seconds: as far in as zoom goes
+
+function setView(t0, t1) {
+  const dur = S.song.duration;
+  const span = Math.max(MIN_SPAN, Math.min(dur, t1 - t0));
+  t0 = Math.max(0, Math.min(dur - span, t0));
+  S.view = span >= dur - 1e-6 ? null : { t0, t1: t0 + span };
+  drawSong();
+}
+
+function zoomBy(factor, t) {
+  const v = view(), span = v.t1 - v.t0;
+  if (t === undefined) {   // around the playhead when it's in view, otherwise the middle
+    const p = songAudio.currentTime;
+    t = !songAudio.paused && p >= v.t0 && p <= v.t1 ? p : (v.t0 + v.t1) / 2;
+  }
+  const f = (t - v.t0) / span, next = Math.max(MIN_SPAN, span * factor);
+  setView(t - f * next, t - f * next + next);
+}
+
+$(".overview").addEventListener("wheel", (e) => {
+  if (!S.song) return;
+  e.preventDefault();
+  const r = lanes.getBoundingClientRect(), x = e.clientX - r.left;
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;   // lines/pages to pixels
+  const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+  if (sideways || e.shiftKey) {
+    const v = view(), px = (sideways ? e.deltaX : e.deltaY) * unit;
+    const dt = (px / (r.width - LABEL_W)) * (v.t1 - v.t0);
+    setView(v.t0 + dt, v.t1 + dt);
+  } else {
+    zoomBy(Math.exp(e.deltaY * unit * 0.002), x > LABEL_W ? xt(x, r.width) : undefined);
+  }
+}, { passive: false });
+
+$("#zoomIn").onclick = () => S.song && zoomBy(0.5);
+$("#zoomOut").onclick = () => S.song && zoomBy(2);
+$("#zoomFit").onclick = () => S.song && setView(0, S.song.duration);
+
+function drawScroll() {
+  const c = $("#scroll"), g = c.getContext("2d"), dpr = devicePixelRatio;
+  const W = c.width / dpr, H = c.height / dpr, d = S.song;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = "#ffffff08";
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = "#ffffff30";
+  drawPeaks(g, d.wave, 0, W, H / 2, H / 2 - 1, (px) => (px / W) * d.duration);
+  const v = view(), a = (v.t0 / d.duration) * W, b = (v.t1 / d.duration) * W;
+  if (S.view) {
+    g.fillStyle = "#ffffff22";
+    g.fillRect(a, 0, b - a, H);
+    g.strokeStyle = "#ffffffcc";
+    g.lineWidth = 1;
+    g.strokeRect(a + 0.5, 0.5, Math.max(2, b - a - 1), H - 1);
+  }
+  if (songAudio.src && !isNaN(songAudio.duration)) {
+    g.fillStyle = css("--accent");
+    g.fillRect((songAudio.currentTime / d.duration) * W - 0.5, 0, 1, H);
+  }
+  $("#zoomFit").disabled = !S.view;
+}
+
+$("#scroll").addEventListener("mousedown", (e) => {
+  if (!S.song) return;
+  const r = e.target.getBoundingClientRect(), t = ((e.clientX - r.left) / r.width) * S.song.duration;
+  const v = view(), span = v.t1 - v.t0;
+  // grab the window where it was clicked; a click outside it centres it there first
+  const grab = t >= v.t0 && t <= v.t1 ? t - v.t0 : span / 2;
+  S.drag = { type: "scroll", r, grab };
+  setView(t - grab, t - grab + span);
+});
+
+function moveScroll(e) {
+  const { r, grab } = S.drag, v = view(), span = v.t1 - v.t0;
+  const t = ((e.clientX - r.left) / r.width) * S.song.duration;
+  setView(t - grab, t - grab + span);
+}
+
+function followPlayhead() {
+  // keep the playhead in view while the song plays zoomed in: turn the page when it reaches the edge
+  if (!S.view || songAudio.paused || (S.drag && S.drag.type === "scroll")) return;
+  const p = songAudio.currentTime, { t0, t1 } = S.view, span = t1 - t0;
+  if (p > t1 || p < t0) setView(p - span * 0.05, p + span * 0.95);
 }
 
 function barAt(x, W) {
@@ -370,6 +504,8 @@ window.addEventListener("mousemove", (e) => {
     drawSong();
   } else if (S.drag && S.drag.type === "cut") {
     moveCut(e);
+  } else if (S.drag && S.drag.type === "scroll") {
+    moveScroll(e);
   }
 });
 window.addEventListener("mouseup", (e) => {
@@ -396,6 +532,8 @@ window.addEventListener("mouseup", (e) => {
                  n: autoChops(kind, end - start), mode: "grid", tune: 0, found: false });
   } else if (S.drag && S.drag.type === "cut") {
     endCut();
+  } else if (S.drag && S.drag.type === "scroll") {
+    S.drag = null;
   }
 });
 
@@ -806,7 +944,7 @@ function tick() {
   const frame = () => {
     const busy = S.voice || S.loopVoice || !songAudio.paused;
     if (S.sample && S.sample.buffer) drawLoop();
-    if (!songAudio.paused && S.song) drawSong();
+    if (!songAudio.paused && S.song) { followPlayhead(); drawSong(); }
     if (busy) requestAnimationFrame(frame); else ticking = false;
   };
   requestAnimationFrame(frame);
@@ -921,6 +1059,9 @@ window.addEventListener("keydown", (e) => {
   if (k === "p") { playSong(); return; }
   if (k === "k") { keep(); return; }
   if (k === "l") { toggleLoop(); return; }
+  if (S.song && (k === "=" || k === "+")) { zoomBy(0.5); return; }
+  if (S.song && (k === "-" || k === "_")) { zoomBy(2); return; }
+  if (S.song && k === "0") { setView(0, S.song.duration); return; }
   if (PAD_KEYS[k]) { e.preventDefault(); playPad(PAD_KEYS[k]); }
 });
 

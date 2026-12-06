@@ -36,8 +36,17 @@
         <div class="overview">
           <canvas id="wave" height="72"></canvas>
           <canvas id="lanes" height="120"></canvas>
+          <div class="zoomrow">
+            <canvas id="scroll" height="16" title="Drag to move along the song"></canvas>
+            <span class="seg">
+              <button id="zoomOut" title="Zoom out (-)">−</button>
+              <button id="zoomIn" title="Zoom in (=)">+</button>
+              <button id="zoomFit" title="Show the whole song (0)">Fit</button>
+            </span>
+          </div>
           <div class="hint">Lanes show where each part plays exposed: bright = alone on the record, dim = only as a stem.
-            Click a box to open it, drag across a lane to grab your own bars, click the waveform to listen from there.</div>
+            Click a box to open it, drag across a lane to grab your own bars, click the waveform to listen from there.
+            Scroll to zoom, shift+scroll or drag the bar to move along.</div>
         </div>
       </section>
 

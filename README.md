@@ -125,8 +125,9 @@ uv run python tools/summarise_audio.py study_audio.json
    the author actually chopped (24% before) on songs that weren't used for tuning
    (`tools/finder_eval.py`).
    Each section gets a pick before any section gets a second one, and the app shows 6 per
-   part plus one for every further section that's good enough, up to 16, so a break record
-   full of different loops shows them all.
+   part plus one for every further section that's good enough, up to 32, so a break record
+   full of different loops shows them all. Drum stretches are split where one repeating
+   pattern gives way to another (a one-bar fill doesn't count), so each loop is its own section.
 4. Each pick is cut "on 0": every pad starts where both channels are at zero (within -54 dB),
    found up to 10 ms before the cut and never after it, so pads can't click and never start late.
    `--no-zero` keeps the older, lighter snap to the nearest zero crossing. Every slice also ends with a 3 ms fade.
@@ -153,6 +154,9 @@ A song that's been analysed opens instantly.
 - **Lanes**: breaks, melody, bass, vocals across the whole song. Bright bars are where that part
   plays alone on the record; dim bars only exist as a stem. Boxes are the samples it found.
   Click a box to open it, drag across a lane to grab your own bars, click the waveform to listen.
+  Scroll over them to zoom in (down to 2 seconds), shift+scroll or drag the bar underneath to
+  move along, Fit (or `0`) to see the whole song again; `=` and `-` zoom too. While the song
+  plays zoomed in, the view turns the page to follow it.
 - **Editor**: source (record or a stem), start/end/move a bar at a time, 4/8/12/16 chops,
   even/on hits/free, tune. Drag a chop line to move it (it snaps back to where the audio is at 0). The "on 0" button
   turns that off or on for one sample; new samples always start with it on.

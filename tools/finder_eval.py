@@ -33,7 +33,7 @@ SET_SIZE = 40
 
 # the finder as it was before the archive tuning; variants change it from there
 BASE = dict(PRESENCE_DB=18, STEM_ACROSS=False, STEADY=0.12, INTRO_BOOST=0.0, INTRO_WIDTH=0.2, lead_in=False,
-            LOCAL_TEMPO=0, RUN_REPEAT=1.0)
+            LOCAL_TEMPO=0, RUN_REPEAT=1.0, SPLIT_KINDS=(), SPLIT_SAME=0.8, SPLIT_NEW=0.6)
 NOW = dict(PRESENCE_DB=30, STEM_ACROSS=True, INTRO_BOOST=0.5)
 VARIANTS = {
     "before tuning": {},
@@ -44,6 +44,10 @@ VARIANTS = {
     "local 4 + spread 0.9": {**NOW, "LOCAL_TEMPO": 4, "RUN_REPEAT": 0.9},
     "local 4 + spread 0.8": {**NOW, "LOCAL_TEMPO": 4, "RUN_REPEAT": 0.8},
     "local 4 + spread 0.6": {**NOW, "LOCAL_TEMPO": 4, "RUN_REPEAT": 0.6},
+    "v0.1.1 + split breaks": {**NOW, "LOCAL_TEMPO": 4, "RUN_REPEAT": 0.6, "SPLIT_KINDS": ("break",)},
+    "v0.1.1 + split all": {**NOW, "LOCAL_TEMPO": 4, "RUN_REPEAT": 0.6, "SPLIT_KINDS": tuple(finder.KINDS)},
+    "split breaks 0.7/0.5": {**NOW, "LOCAL_TEMPO": 4, "RUN_REPEAT": 0.6, "SPLIT_KINDS": ("break",),
+                             "SPLIT_SAME": 0.7, "SPLIT_NEW": 0.5},
     "quiet intros 24dB": dict(PRESENCE_DB=24),
     "quiet intros 30dB": dict(PRESENCE_DB=30),
     "stem across": dict(STEM_ACROSS=True),
@@ -84,7 +88,7 @@ def lead_in(db: np.ndarray) -> np.ndarray:
 
 def score(tracks: list, songs: list[dict], v: dict) -> tuple[int, int]:
     cfg = {**BASE, **v}
-    for k in ("PRESENCE_DB", "STEM_ACROSS", "STEADY", "INTRO_BOOST", "INTRO_WIDTH", "LOCAL_TEMPO", "RUN_REPEAT"):
+    for k in ("PRESENCE_DB", "STEM_ACROSS", "STEADY", "INTRO_BOOST", "INTRO_WIDTH", "LOCAL_TEMPO", "RUN_REPEAT", "SPLIT_KINDS", "SPLIT_SAME", "SPLIT_NEW"):
         setattr(finder, k, cfg[k])
     hit = total = 0
     for t, song in zip(tracks, songs):

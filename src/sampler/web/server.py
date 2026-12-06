@@ -201,6 +201,26 @@ def _peaks(t: Track, buckets: int = 2400) -> list[list[float]]:
     return [[round(float(a), 3), round(float(b), 3)] for a, b in zip(lo, hi)]
 
 
+PEAK_RATE = 600   # waveform detail for zooming in: min/max pairs per second
+
+
+@app.get("/api/songs/{name:path}/peaks")
+def song_peaks(name: str):
+    """The song's waveform in detail, for drawing it zoomed in: PEAK_RATE (min, max) pairs a
+    second, as signed bytes (-127..127), interleaved."""
+    t = _track(name)
+    y = t.mix.mean(0)
+    step = SR // PEAK_RATE
+    n = len(y) // step
+    if n == 0:
+        return Response(b"", media_type="application/octet-stream")
+    blocks = y[: n * step].reshape(n, step)
+    pairs = np.stack([blocks.min(1), blocks.max(1)], 1)
+    data = np.clip(np.round(pairs * 127), -127, 127).astype(np.int8).tobytes()
+    return Response(data, media_type="application/octet-stream",
+                    headers={"Cache-Control": "max-age=3600", "X-Peak-Rate": str(SR / step)})
+
+
 @app.get("/api/songs/{name:path}/audio")
 def song_audio(name: str):
     return FileResponse(_song_path(name))

@@ -53,6 +53,9 @@ STEM_ACROSS = True       # a stem stretch may run across bars that are alone on 
 INTRO_BOOST = 0.5        # loops near the start of the song score up to 1.5x (63% of the
 RUN_REPEAT = 0.6         # a second pick from a stretch that already gave one scores this much
                          # less, so other sections get a turn first
+SPLIT_KINDS = ("break",)  # parts whose stretches split where the pattern changes (see _split)
+SPLIT_SAME = 0.8         # neighbouring bars this alike are the same pattern played again...
+SPLIT_NEW = 0.6          # ...and a bar this unlike the one before starts a new pattern
 INTRO_WIDTH = 0.2        # user's chops start in the first tenth), fading over this share
 
 
@@ -215,6 +218,32 @@ def _stretches(bars: list[_Bar], kind: str, force_source: str) -> list[tuple[lis
     return merged
 
 
+def _split(run: list[int], bars: list[_Bar], F: np.ndarray) -> list[list[int]]:
+    """Cut a stretch where one repeating pattern gives way to another (a record of different
+    breaks, or a groove that changes for the chorus), so each pattern is its own section.
+    A cut comes before a bar that repeats in the next bar, sounds unlike the bar before it and
+    unlike the last pattern that repeated: a one-bar fill in a groove doesn't cut it, and
+    neither does the groove coming back after the fill."""
+
+    def sim(i: int, j: int) -> float:
+        a, b = F[bars[i].s:bars[i].e], F[bars[j].s:bars[j].e]
+        n = min(len(a), len(b))
+        return _cos(a[:n].ravel(), b[:n].ravel())
+
+    out = [[run[0]]]
+    known = None   # a bar of the last pattern that repeated
+    for k in range(1, len(run)):
+        prev, i = run[k - 1], run[k]
+        if sim(prev, i) > SPLIT_SAME:
+            known = i
+        elif (known is not None and k + 1 < len(run) and sim(i, run[k + 1]) > SPLIT_SAME
+              and sim(prev, i) < SPLIT_NEW and sim(known, i) < SPLIT_NEW):
+            out.append([])
+            known = i
+        out[-1].append(i)
+    return out
+
+
 def find(t: Track, kinds: list[str], max_bars: int, top: int, force_source: str = "auto",
          min_bars: int = 1) -> list[Pick]:
     sc = _Scorer(t)
@@ -230,6 +259,8 @@ def find(t: Track, kinds: list[str], max_bars: int, top: int, force_source: str 
         # every loop that fits inside a stretch, longest and phrase-aligned first
         cands: list[tuple[float, int, Pick]] = []
         runs = _stretches(bars, kind, force_source)
+        if kind in SPLIT_KINDS:
+            runs = [(part, src) for run, src in runs for part in _split(run, bars, feats[g])]
         for run_id, (run, source) in enumerate(runs):
             fits = [L for L in lengths if L <= len(run)]
             if not fits:
@@ -301,7 +332,7 @@ def find(t: Track, kinds: list[str], max_bars: int, top: int, force_source: str 
 SHOWN_FLOOR = {"break": 0.5, "melody": 0.7, "bass": 0.7, "vocals": 0.7}
 
 
-def shown(picks: list[Pick], top: int, most: int = 16, floor: dict[str, float] | None = None) -> list[Pick]:
+def shown(picks: list[Pick], top: int, most: int = 32, floor: dict[str, float] | None = None) -> list[Pick]:
     """The picks to show for each kind: the first `top`, then more while each comes from a
     section nothing else came from and scores well enough (SHOWN_FLOOR), up to `most`.
     A record of many different loops (a break record) gets one per loop; a song gets `top`."""

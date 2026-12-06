@@ -32,6 +32,7 @@ from ..analysis import Track, _file_hash, analyze, is_cached
 from ..audio import SR
 from ..export import SOURCES, loop_edges, render_loop, slug, song_dir, source_of, title, write_sample
 from ..finder import KINDS, TAG, auto_chops, bar_map, find, shown
+from . import updater
 
 AUDIO_EXT = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".aiff", ".aif"}
 STATIC = Path(__file__).parent / "static"
@@ -415,6 +416,33 @@ def export_kits(req: ExportIn):
     return {"folder": str(d), "written": written}
 
 
+# ------------------------------------------------------------------ updates (the Windows app)
+
+@app.get("/api/update")
+def update_status():
+    return updater.status()
+
+
+@app.post("/api/update/download")
+def update_download():
+    try:
+        updater.download()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return updater.status()
+
+
+@app.post("/api/update/restart")
+def update_restart(force: bool = False):
+    if not force and any(j["state"] in ("queued", "running") for j in jobs.values()):
+        raise HTTPException(409, "a song is being analysed; restarting now would stop it")
+    try:
+        updater.restart()
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    return {"restarting": True}
+
+
 @app.middleware("http")
 async def no_stale_pages(request, call_next):
     """The page's own files change whenever chop is updated: make the browser check for a new
@@ -434,7 +462,13 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=cfg.out, help="where kits go (default ~/Music/chops)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    ap.add_argument("--no-update-check", action="store_true", help="don't look for a newer chop.ai (Windows app)")
+    ap.add_argument("--after-update", type=int, help=argparse.SUPPRESS)   # pid of the app this one replaces
     args = ap.parse_args()
+    if args.no_update_check:
+        updater.disabled = True
+    if args.after_update:
+        updater.wait_for_exit(args.after_update)
     cfg.library, cfg.out = args.library.expanduser(), args.out.expanduser()
     os.environ.setdefault("HF_HUB_VERBOSITY", "error")
     os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
@@ -453,7 +487,9 @@ def main() -> None:
             return
     if not args.no_browser:
         threading.Thread(target=lambda: (time.sleep(1.2), webbrowser.open(url)), daemon=True).start()
-    print(f"chop.ai on {url}  (library: {cfg.library})")
+    updater.start()
+    version = f" {updater.current()}" if updater.current() else ""
+    print(f"chop.ai{version} on {url}  (library: {cfg.library})")
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
 

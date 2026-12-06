@@ -31,9 +31,18 @@ Windows will probably warn "Windows protected your PC", because the file isn't s
 **More info**, then **Run anyway**. Songs go in `Music\chop-library`, kits in `Music\chops`, and
 an MPC or SD card plugged in over USB shows up as an export destination.
 
+**Updates**: from v0.3.0 the app checks GitHub for a newer release when it starts (one anonymous
+request; nothing is sent about you or your songs). If there is one, the sidebar offers it:
+**Update** downloads it next to the running app and checks it against the release's SHA-256,
+**Restart now** swaps it in and restarts, and the open page reloads itself. If the app sits
+somewhere it can't write (e.g. Program Files), download the new one by hand instead.
+`chop.ai.exe --no-update-check` (or `CHOP_NO_UPDATE_CHECK=1`) turns the check off; × on the bar
+hides it until the next version. v0.2.0 and older can't update themselves: replace them by hand once.
+
 The `.exe` is built by GitHub on Windows (`.github/workflows/windows.yml`, from
 `packaging/chop.spec`), which also analyses, chops and exports a test song with it
-(`tools/smoke_test.py`) before keeping it.
+(`tools/smoke_test.py`) and updates itself from a fake release (`tools/update_test.py`) before
+keeping it.
 
 ## Command line
 

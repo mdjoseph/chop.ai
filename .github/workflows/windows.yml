@@ -1,7 +1,8 @@
 # Builds the one-file Windows app (chop.ai.exe), checks that it really works by analysing,
 # chopping and exporting a test song with it, and keeps the file:
 #   - every run: under the run's "Artifacts" (signed-in GitHub users can download it)
-#   - a pushed tag like v0.1.0: attached to a GitHub release, a link anyone can download from
+#   - a pushed tag like v0.1.0: attached to a GitHub release, a link anyone can download from,
+#     with its SHA-256 (chop.ai.exe.sha256), which the app checks when it updates itself
 name: Windows app
 
 on:
@@ -27,12 +28,22 @@ jobs:
       - name: Install (the versions in uv.lock)
         run: uv sync --frozen --group build
 
+      - name: Stamp the version (a release build updates itself from the GitHub releases)
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME } else { '' }
+          Set-Content -Path src/sampler/_build.py -Value "RELEASE = '$tag'" -Encoding utf8
+          Get-Content src/sampler/_build.py
+
       - name: Build chop.ai.exe
         working-directory: packaging
         run: uv run --frozen pyinstaller chop.spec --noconfirm
 
       - name: Try it on a test song
         run: python tools/smoke_test.py packaging/dist/chop.ai.exe "$env:RUNNER_TEMP/smoke"
+
+      - name: Try updating it (a fake release, the same file)
+        run: python tools/update_test.py packaging/dist/chop.ai.exe "$env:RUNNER_TEMP/update"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -48,3 +59,7 @@ jobs:
           gh release view $env:GITHUB_REF_NAME 2>$null
           if ($LASTEXITCODE -ne 0) { gh release create $env:GITHUB_REF_NAME --title "chop.ai $env:GITHUB_REF_NAME" --notes "Windows app: download chop.ai.exe and double-click it. See the README for details." }
           gh release upload $env:GITHUB_REF_NAME packaging/dist/chop.ai.exe --clobber
+          # the checksum goes up last: the app only offers a release that has both files
+          $h = (Get-FileHash packaging/dist/chop.ai.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path packaging/dist/chop.ai.exe.sha256 -Value "$h  chop.ai.exe" -Encoding ascii
+          gh release upload $env:GITHUB_REF_NAME packaging/dist/chop.ai.exe.sha256 --clobber

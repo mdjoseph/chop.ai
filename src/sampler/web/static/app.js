@@ -1522,6 +1522,72 @@ window.addEventListener("keydown", (e) => {
   if (PAD_KEYS[k]) { e.preventDefault(); playPad(PAD_KEYS[k]); }
 });
 
+// ------------------------------------------------------------------ updates (the Windows app)
+// The server looks for a newer release when it starts. Update downloads it next to the app,
+// Restart swaps it in; this page waits for the new app to answer, then reloads.
+
+async function checkUpdate(tries = 0) {
+  let u;
+  try { u = await (await api("/api/update")).json(); } catch { return; }
+  if (!u.enabled) return;
+  if (u.state === "checking" && tries < 20) return setTimeout(() => checkUpdate(tries + 1), 1500);
+  renderUpdate(u);
+  if (u.state === "downloading") setTimeout(() => checkUpdate(), 500);
+}
+
+function renderUpdate(u) {
+  const el = $("#update");
+  const skipped = localStorage.getItem("chop.update.skip") === u.latest;
+  const show = u.state === "downloading" || u.state === "ready" || u.state === "restarting" ||
+    (u.state === "error" && u.available) || (u.available && !skipped);
+  el.hidden = !show;
+  if (!show) return;
+  const notes = u.page ? `<a href="${escapeHtml(u.page)}" target="_blank" rel="noopener">what's new</a>` : "";
+  const head = `<div class="msg"><b>chop.ai ${escapeHtml(u.latest)} is out</b><button class="x" title="Not now (until the next version)">×</button></div>`;
+  if (u.state === "downloading") {
+    el.innerHTML = `<div class="msg"><b>Downloading ${escapeHtml(u.latest)}… ${Math.round(u.fraction * 100)}%</b></div>
+      <div class="bar"><i style="width:${Math.max(2, u.fraction * 100)}%"></i></div>`;
+  } else if (u.state === "ready") {
+    el.innerHTML = `<div class="msg"><b>${escapeHtml(u.latest)} is ready</b></div>
+      <div class="row"><button class="go">Restart now</button><span style="color:var(--dim)">takes a few seconds</span></div>`;
+    el.querySelector(".go").onclick = () => restartForUpdate(u);
+  } else if (u.state === "restarting") {
+    el.innerHTML = `<div class="msg"><b>Restarting…</b></div>`;
+  } else {
+    el.innerHTML = head + (u.state === "error" ? `<div class="err">${escapeHtml(u.error || "")}</div>` : "") +
+      `<div class="row"><button class="go">${u.state === "error" ? "Try again" : "Update"}</button>${notes}</div>`;
+    el.querySelector(".go").onclick = async () => {
+      try { renderUpdate(await (await api("/api/update/download", { method: "POST" })).json()); checkUpdate(); }
+      catch (e) { toast(e.message, true); }
+    };
+    el.querySelector(".x").onclick = () => { localStorage.setItem("chop.update.skip", u.latest); el.hidden = true; };
+  }
+}
+
+async function restartForUpdate(u) {
+  const busy = S.songs.some((s) => s.state === "queued" || s.state === "running");
+  if (busy && !confirm("A song is being analysed. Restarting stops it; you can analyse it again after. Restart now?")) return;
+  try {
+    await api(`/api/update/restart${busy ? "?force=1" : ""}`, { method: "POST" });
+  } catch (e) { toast(e.message, true); return checkUpdate(); }
+  stopAll();
+  renderUpdate({ ...u, state: "restarting" });
+  // the old app quits, the new one starts (it unpacks itself first): reload when it answers
+  const t0 = Date.now();
+  const wait = async () => {
+    try {
+      const n = await (await fetch("/api/update")).json();
+      if (n.pid !== u.pid) return location.reload();
+    } catch { /* not up yet */ }
+    if (Date.now() - t0 > 180000) {
+      $("#update").innerHTML = `<div class="msg"><b class="err">The new version didn't start. Open chop.ai again.</b></div>`;
+      return;
+    }
+    setTimeout(wait, 1000);
+  };
+  setTimeout(wait, 1500);
+}
+
 // ------------------------------------------------------------------ start
 
 loadKept();
@@ -1535,3 +1601,4 @@ loadKept();
 })();
 loadDestinations();
 renderKept();
+checkUpdate();

@@ -1253,15 +1253,37 @@ function withCutFades(buf, cuts) {
 }
 
 // what the pads and the loop play: the wet render (with its cut fades), unless there's none yet
-// or "dry" is on
+// or "dry" is on; summed to one channel when the sample is set to mono
 function playBuf(s) {
-  if (S.fxDry || !s.wet) return s.buffer;
-  const key = s.zero && s.cuts ? s.cuts.join(",") : "";
-  if (s.wetPlay && s.wetPlayFrom === s.wet && s.wetPlayKey === key) return s.wetPlay;
-  s.wetPlay = key ? withCutFades(s.wet, s.cuts) : s.wet;
-  s.wetPlayFrom = s.wet; s.wetPlayKey = key;
-  return s.wetPlay;
+  let b = s.buffer;
+  if (!S.fxDry && s.wet) {
+    const key = s.zero && s.cuts ? s.cuts.join(",") : "";
+    if (!(s.wetPlay && s.wetPlayFrom === s.wet && s.wetPlayKey === key)) {
+      s.wetPlay = key ? withCutFades(s.wet, s.cuts) : s.wet;
+      s.wetPlayFrom = s.wet; s.wetPlayKey = key;
+    }
+    b = s.wetPlay;
+  }
+  if (!s.sumMono || b.numberOfChannels < 2) return b;
+  if (s.monoFrom !== b) {   // (L+R)/2, as the export does
+    s.monoBuf = new AudioBuffer({ numberOfChannels: 1, length: b.length, sampleRate: SR });
+    s.monoBuf.copyToChannel(monoOf(b), 0);
+    s.monoFrom = b;
+  }
+  return s.monoBuf;
 }
+
+function renderChans() {
+  const mono = !!(S.sample && S.sample.sumMono);
+  for (const b of document.querySelectorAll("#chans button")) b.classList.toggle("on", (b.dataset.ch === "1") === mono);
+}
+$("#chans").onclick = (e) => {
+  const s = S.sample, ch = e.target.dataset && e.target.dataset.ch;
+  if (!s || !ch) return;
+  s.sumMono = ch === "1";
+  renderChans();
+  swapLoopBuffer();
+};
 
 let wetBusy = false, wetAgain = false;
 async function updateWet() {
@@ -1333,6 +1355,7 @@ function renderFx() {
     rack.appendChild(mod);
   });
   $("#fxDry").classList.toggle("on", !!S.fxDry);
+  renderChans();
 }
 
 function knobEl(fx, m, k, mod) {
@@ -1392,7 +1415,7 @@ function keep() {
   const snap = { song: s.song, name: s.name, kind: s.kind, start: s.start, end: s.end, source: s.source,
                  n: s.cuts.length, mode: s.mode, tune: s.tune, cuts: [...s.cuts], length: s.length, zero: !!s.zero,
                  loopBeats: s.loopBeats, edited: s.edited, found: s.found, title: S.song.title,
-                 bars: sampleBars(s), fx: fxActive(s.fx) ? copyFx(s.fx) : undefined };
+                 bars: sampleBars(s), fx: fxActive(s.fx) ? copyFx(s.fx) : undefined, sumMono: !!s.sumMono };
   const was = S.kept.has(keyOf(s));
   S.kept.set(keyOf(s), snap);
   saveKept();
@@ -1436,7 +1459,7 @@ function renderKept() {
     c.className = "chip";
     const nb = k.bars || (S.song && S.song.name === k.song ? sampleBars(k) : 0);
     const bars = nb ? `${nb} bar · ` : "";
-    c.innerHTML = `<i style="background:${COLOR[k.kind]}"></i>${escapeHtml(k.name)} <small>${bars}${k.n} chops${k.tune ? ` · ${k.tune > 0 ? "+" : ""}${k.tune}st` : ""}${fxActive(k.fx) ? " · fx" : ""}</small><button title="Remove">×</button>`;
+    c.innerHTML = `<i style="background:${COLOR[k.kind]}"></i>${escapeHtml(k.name)} <small>${bars}${k.n} chops${k.tune ? ` · ${k.tune > 0 ? "+" : ""}${k.tune}st` : ""}${fxActive(k.fx) ? " · fx" : ""}${k.sumMono ? " · mono" : ""}</small><button title="Remove">×</button>`;
     c.title = k.title;
     c.onclick = async (e) => {
       if (e.target.tagName === "BUTTON") { S.kept.delete(key); saveKept(); renderKept(); if (S.song) drawSong(); if (S.sample) renderEditorChrome(); return; }
@@ -1486,7 +1509,7 @@ $("#export").onclick = async () => {
     for (const [song, kept] of bySong) {
       const samples = [];
       for (const k of kept) {
-        const one = { name: k.name, kind: k.kind, start: k.start, end: k.end, source: k.source, cuts: k.cuts, tune: k.tune, zero: !!k.zero };
+        const one = { name: k.name, kind: k.kind, start: k.start, end: k.end, source: k.source, cuts: k.cuts, tune: k.tune, zero: !!k.zero, mono: !!k.sumMono };
         if (fxActive(k.fx)) Object.assign(one, await printedAudio(k));
         samples.push(one);
       }

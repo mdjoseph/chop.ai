@@ -179,6 +179,8 @@ the file and its analysis (exported kits stay).
   is rendered as if it had been playing round, so a reverb tail runs from its end into its
   start, like resampling a running loop. With "on 0", a cut the effects left on sound gets a
   0.5 ms fade so the pad doesn't click. **dry** plays the sample without them, to compare.
+  **stereo | mono**: mono sums left and right after the effects, and the kit gets a mono WAV
+  (its folder name ends in "mono").
 - **Pads**: laid out like the MPC, A01 bottom left. Keys as in the MPC software: Z X C V,
   A S D F, Q W E R, 1 2 3 4. Space plays the loop, Esc stops, P plays the song.
 - **Keep** (K) puts the sample in the tray at the bottom; **Export kits** writes every kept

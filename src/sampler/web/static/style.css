@@ -144,6 +144,10 @@ main { overflow-y: auto; padding: 16px 22px 24px; display: flex; flex-direction:
 .fxhead button { background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 3px 10px;
   font-size: 12px; cursor: pointer; }
 .fxhead button:hover { border-color: var(--faint); }
+.fxhead .seg button { border-radius: 0; margin-left: -1px; }
+.fxhead .seg button:first-child { border-radius: 7px 0 0 7px; margin-left: 0; }
+.fxhead .seg button:last-child { border-radius: 0 7px 7px 0; }
+.fxhead .seg button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
 .fxhead button.toggle.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 .fxrack { display: flex; flex-wrap: wrap; gap: 8px; }
 .fxmod { background: #0c0d0e; border: 1px solid var(--line); border-radius: 8px; padding: 6px 7px 8px; }

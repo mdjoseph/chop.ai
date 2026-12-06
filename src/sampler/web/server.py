@@ -315,6 +315,7 @@ class SampleIn(BaseModel):
     cuts: list[int]
     tune: float = 0.0
     zero: bool = False   # "on 0": the loop's edges were moved to silence, so the cuts are relative to that
+    mono: bool = False   # sum left and right into a mono WAV (after the effects)
     audio: str | None = None   # the loop with effects printed, rendered by the page: base64 float32, one channel after another
     channels: int = 2
 
@@ -399,6 +400,8 @@ def export_kits(req: ExportIn):
         loop, _ = render_loop(t, s.start, s.end, s.source, s.zero)
         if s.audio is not None:
             loop = _printed(s, loop)
+        if s.mono:
+            loop = loop.mean(0, keepdims=True)
         n_frames = loop.shape[1]
         cuts = sorted({int(c) for c in s.cuts if 0 <= int(c) < n_frames} | {0})
         regions = list(zip(cuts, cuts[1:] + [n_frames]))
@@ -406,7 +409,7 @@ def export_kits(req: ExportIn):
         bpm = 60.0 * (s.end - s.start) / (t.beats[s.end] - t.beats[s.start])
         label = "mix" if s.source == "mix" else "stem"
         tune = f" {s.tune:+g}st" if s.tune else ""
-        fx = " fx" if s.audio is not None else ""
+        fx = (" fx" if s.audio is not None else "") + (" mono" if s.mono else "")
         folder = d / f"{s.name} {bars}bar {bpm:.0f}bpm {label}{tune}{fx}"
         for old in d.glob(f"{glob.escape(s.name)} *"):  # an earlier export of the same sample
             if old.is_dir():

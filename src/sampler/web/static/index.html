@@ -117,6 +117,23 @@
               </div>
               <div id="tnote" class="tnote"></div>
             </div>
+            <div id="midi" class="midi">
+              <div class="mrow">
+                <span class="label">MIDI</span>
+                <button id="midiOn" title="Play the pads from a MIDI pad controller">connect</button>
+              </div>
+              <div class="mrow">
+                <span class="label"></span>
+                <select id="midiMap" title="Which note plays which pad" hidden>
+                  <option value="chromatic">notes 36–52</option>
+                  <option value="mpc">MPC classic</option>
+                  <option value="learned">learned</option>
+                </select>
+                <button id="midiLearn" title="Hit each pad on the controller in turn: A01 to A16, then the whole-loop pad" hidden>learn</button>
+                <button id="midiVel" class="on" title="Hit harder, play louder, like the MPC. Off: every hit at full level" hidden>vel</button>
+              </div>
+              <div id="midiNote" class="tnote"></div>
+            </div>
             <div class="help">
               <p><kbd>Space</kbd> loop &nbsp; <kbd>K</kbd> keep &nbsp; <kbd>P</kbd> song &nbsp; <kbd>Esc</kbd> stop</p>
               <p>Pads play from the keyboard like the MPC software:<br>

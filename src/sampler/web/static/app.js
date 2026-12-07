@@ -913,10 +913,11 @@ function renderPads() {
       el.appendChild(b);
     }
   }
+  markLearn();
 }
 $("#loopPad").onmousedown = () => toggleLoop();
 
-function playPad(pad) {
+function playPad(pad, level = 1) {
   const s = S.sample;
   if (!s || !s.buffer || !s.cuts || pad > s.cuts.length) return;
   stopVoices();                                       // mono, polyphony 1: like the MPC pads
@@ -925,7 +926,11 @@ function playPad(pad) {
   const rate = 2 ** (s.tune / 12);
   src.buffer = playBuf(s);
   src.playbackRate.value = rate;
-  src.connect(ac().destination);
+  if (level < 1) {
+    const g = ac().createGain();
+    g.gain.value = level;
+    src.connect(g).connect(ac().destination);
+  } else src.connect(ac().destination);
   src.start(0, a / SR, (b - a) / SR);
   const v = { src, pad, a, b, rate, t0: ac().currentTime, loop: false };
   S.voice = v;
@@ -1609,6 +1614,151 @@ $("#export").onclick = async () => {
   $("#export").disabled = !S.kept.size;
 };
 
+// ------------------------------------------------------------------ MIDI pads
+// A pad controller plays the pads (note on; hits play to the end of the chop, like the MPC's
+// one-shot pads). Any input, any channel. Which note is which pad: notes 36-51 in order (what
+// most pad controllers send on bank A; 52, bank B's first pad, is the whole loop), the MPC's
+// classic note map, or learned by hitting each pad in turn.
+
+const MIDI_MAPS = {
+  chromatic: Array.from({ length: 17 }, (_, i) => 36 + i),
+  mpc: [37, 36, 42, 82, 40, 38, 46, 44, 48, 47, 45, 43, 49, 55, 51, 53, null],
+};
+const LOOP_PAD = 17;
+const M = {
+  access: null,
+  map: localStorage.getItem("chop.midi.map") || "chromatic",
+  learned: JSON.parse(localStorage.getItem("chop.midi.learned") || "null"),
+  vel: localStorage.getItem("chop.midi.vel") !== "0",
+  learning: 0,        // the pad being learned, 1-17; 0: not learning
+  draft: null,
+};
+if (M.map === "learned" && !M.learned) M.map = "chromatic";
+
+const padLabel = (p) => (p === LOOP_PAD ? "the whole loop (B01)" : `A${String(p).padStart(2, "0")}`);
+
+function noteToPad(note) {
+  const list = M.map === "learned" ? M.learned : MIDI_MAPS[M.map];
+  const i = list.indexOf(note);
+  return i < 0 ? 0 : i + 1;
+}
+
+function midiInputs() {
+  return M.access ? [...M.access.inputs.values()].filter((i) => i.state === "connected") : [];
+}
+
+function renderMidi() {
+  const on = !!M.access, ins = midiInputs();
+  $("#midiOn").textContent = on ? "off" : "connect";
+  $("#midiOn").title = on ? "Stop listening to MIDI" : "Play the pads from a MIDI pad controller";
+  for (const id of ["#midiMap", "#midiLearn", "#midiVel"]) $(id).hidden = !on;
+  $("#midiMap").value = M.map;
+  $("#midiMap").querySelector('[value="learned"]').disabled = !M.learned;
+  $("#midiVel").classList.toggle("on", M.vel);
+  $("#midiLearn").classList.toggle("learning", !!M.learning);
+  $("#midiLearn").textContent = M.learning ? "stop" : "learn";
+  const note = $("#midiNote");
+  note.classList.remove("warn");
+  if (M.learning) note.textContent = `Hit the pad for ${padLabel(M.learning)}` + (M.learning > 1 ? " · Esc when done" : "");
+  else if (!on) note.textContent = "";
+  else if (!ins.length) { note.textContent = "No controller plugged in"; note.classList.add("warn"); }
+  else note.textContent = ins.map((i) => i.name).join(", ");
+  markLearn();
+}
+
+function markLearn() {
+  document.querySelectorAll(".learn").forEach((el) => el.classList.remove("learn"));
+  if (!M.learning) return;
+  const el = M.learning === LOOP_PAD ? $("#loopPad") : document.querySelector(`.pad[data-pad="${M.learning}"]`);
+  if (el) el.classList.add("learn");
+}
+
+function wireMidi() {
+  for (const i of midiInputs()) i.onmidimessage = onMidi;
+  renderMidi();
+}
+
+async function connectMidi(quiet = false) {
+  if (!navigator.requestMIDIAccess) {
+    if (!quiet) toast("This browser can't use MIDI: open chop.ai in Chrome or Edge", true);
+    return;
+  }
+  try {
+    M.access = await navigator.requestMIDIAccess();
+  } catch (e) {
+    if (!quiet) toast("MIDI wasn't allowed: allow it in the browser's site settings and try again", true);
+    return;
+  }
+  localStorage.setItem("chop.midi", "1");
+  M.access.onstatechange = wireMidi;
+  wireMidi();
+}
+
+function disconnectMidi() {
+  for (const i of midiInputs()) i.onmidimessage = null;
+  if (M.access) M.access.onstatechange = null;
+  M.access = null;
+  if (M.learning) endLearn(false);
+  localStorage.setItem("chop.midi", "0");
+  renderMidi();
+}
+
+let warnedSound = false;
+function onMidi(e) {
+  const [status, note, vel] = e.data;
+  if ((status & 0xf0) !== 0x90 || !vel) return;       // note on only; a note on at 0 is a note off
+  if (M.learning) { learnNote(note); return; }
+  const pad = noteToPad(note);
+  if (!pad) return;
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive && !warnedSound) {
+    warnedSound = true;          // the browser won't make sound before the page has been clicked
+    toast("Click anywhere on the page once, then the pads will sound");
+  }
+  if (pad === LOOP_PAD) toggleLoop();
+  else playPad(pad, M.vel ? vel / 127 : 1);
+}
+
+function learnNote(note) {
+  M.draft = M.draft.map((n) => (n === note ? null : n));   // one note, one pad
+  M.draft[M.learning - 1] = note;
+  if (S.sample && M.learning !== LOOP_PAD) flashPad(M.learning);
+  if (M.learning === LOOP_PAD) endLearn();
+  else { M.learning++; renderMidi(); }
+}
+
+function startLearn() {
+  M.learning = 1;
+  M.draft = Array(LOOP_PAD).fill(null);
+  renderMidi();
+}
+
+function endLearn(save = true) {
+  if (save && M.draft && M.draft.some((n) => n !== null)) {
+    M.learned = M.draft;
+    M.map = "learned";
+    localStorage.setItem("chop.midi.learned", JSON.stringify(M.learned));
+    localStorage.setItem("chop.midi.map", M.map);
+    toast(`Learned ${M.draft.filter((n) => n !== null).length} pads`);
+  }
+  M.learning = 0;
+  M.draft = null;
+  renderMidi();
+}
+
+$("#midiOn").onclick = () => (M.access ? disconnectMidi() : connectMidi());
+$("#midiMap").onchange = (e) => { M.map = e.target.value; localStorage.setItem("chop.midi.map", M.map); renderMidi(); };
+$("#midiLearn").onclick = () => (M.learning ? endLearn() : startLearn());
+$("#midiVel").onclick = () => { M.vel = !M.vel; localStorage.setItem("chop.midi.vel", M.vel ? "1" : "0"); renderMidi(); };
+
+// connected last time and still allowed: listen again without asking
+(async () => {
+  if (localStorage.getItem("chop.midi") !== "1" || !navigator.permissions) return;
+  try {
+    const p = await navigator.permissions.query({ name: "midi" });
+    if (p.state === "granted") connectMidi(true);
+  } catch {}
+})();
+
 // ------------------------------------------------------------------ keyboard
 
 window.addEventListener("keydown", (e) => {
@@ -1618,7 +1768,7 @@ window.addEventListener("keydown", (e) => {
   if (k === " ") e.preventDefault();          // never scroll the page
   if (e.repeat) return;
   if (k === " ") { toggleLoop(); return; }
-  if (k === "escape") { stopAll(); return; }
+  if (k === "escape") { if (M.learning) endLearn(); else stopAll(); return; }
   if (k === "p") { playSong(); return; }
   if (k === "k") { keep(); return; }
   if (k === "l") { toggleLoop(); return; }

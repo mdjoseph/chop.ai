@@ -194,6 +194,12 @@ the file and its analysis (exported kits stay).
   the sample, chopped as usual, plus anything worth taking from its stems.
 - **Pads**: laid out like the MPC, A01 bottom left. Keys as in the MPC software: Z X C V,
   A S D F, Q W E R, 1 2 3 4. Space plays the loop, Esc stops, P plays the song.
+- **MIDI pads**: **connect** under the tempo box plays the pads from a pad controller (Chrome
+  or Edge; the browser asks once). Notes 36–51 are A01–A16 and 52 is the whole loop, which is
+  what most pad controllers send on bank A; **MPC classic** is the MPC's note map; **learn**
+  takes whatever yours sends: hit A01 to A16, then the whole-loop pad (Esc to stop early).
+  **vel** plays harder hits louder; off, every hit is full level. Close other music software
+  that has the controller open first: on Windows only one program can use it at a time.
 - **Keep** (K) puts the sample in the tray at the bottom; **Export kits** writes every kept
   sample, with your chops, tuning and effects, to `~/Music/chops` or a mounted drive (`<drive>/Chops`).
   Nothing is written to a drive unless you pick it and press Export. The tray is saved in the

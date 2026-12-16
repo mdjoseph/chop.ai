@@ -2,12 +2,14 @@
 print console messages and page errors. For checking the UI without a person at the screen.
 
 usage: python tools/browser_check.py URL OUT.png [JS-step ...]
+(CHOP_SHOT_FULL=1: screenshot the whole page)
 Each JS step is evaluated in the page (awaited), with a short pause after it.
 """
 
 import asyncio
 import base64
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -65,7 +67,13 @@ async def main(url: str, out: str, steps: list[str]) -> None:
                 elif val is not None:
                     logs.append(f"step {step[:60]!r} -> {json.dumps(val)[:300]}")
                 await asyncio.sleep(1.5)
-            shot = await call("Page.captureScreenshot", format="png")
+            if os.environ.get("CHOP_SHOT_FULL"):   # the whole page, not just what fits the window
+                m = await call("Page.getLayoutMetrics")
+                size = m["cssContentSize"]
+                shot = await call("Page.captureScreenshot", format="png", captureBeyondViewport=True,
+                                  clip={"x": 0, "y": 0, "width": size["width"], "height": size["height"], "scale": 1})
+            else:
+                shot = await call("Page.captureScreenshot", format="png")
             with open(out, "wb") as f:
                 f.write(base64.b64decode(shot["data"]))
             # drain any late console messages

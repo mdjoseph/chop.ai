@@ -193,7 +193,8 @@ the file and its analysis (exported kits stay).
   a 2- or 4-bar bounce) is taken as one loop: the whole file, start to end to the frame, is
   the sample, chopped as usual, plus anything worth taking from its stems.
 - **Pads**: laid out like the MPC, A01 bottom left. Keys as in the MPC software: Z X C V,
-  A S D F, Q W E R, 1 2 3 4. Space plays the loop, Esc stops, P plays the song.
+  A S D F, Q W E R, 1 2 3 4. Space plays the loop, Esc stops, P plays the song; **?** (or the
+  ? by the logo) shows every key and how the overview and editor work.
 - **MIDI pads**: **connect** under the tempo box plays the pads from a pad controller (Chrome
   or Edge; the browser asks once). Notes 36–51 are A01–A16 and 52 is the whole loop, which is
   what most pad controllers send on bank A; **MPC classic** is the MPC's note map; **learn**

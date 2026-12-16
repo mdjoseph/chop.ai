@@ -9,7 +9,9 @@
 <body>
   <div id="app">
     <aside id="library">
-      <div class="brand">chop<span>.ai</span></div>
+      <div class="brand"><span class="logo">chop<span>.ai</span></span>
+        <button id="helpBtn" class="helpbtn" title="Keys and tips (?)">?</button>
+      </div>
       <label id="drop" class="drop">
         <input type="file" id="file" multiple accept="audio/*,.mp3,.wav,.flac,.m4a,.aiff" hidden>
         <strong>Drop songs here</strong>
@@ -36,7 +38,7 @@
         </header>
         <div class="overview">
           <canvas id="wave" height="72"></canvas>
-          <canvas id="lanes" height="120"></canvas>
+          <canvas id="lanes" height="120" title="Click a box to open it · drag across a lane to grab your own bars"></canvas>
           <div class="zoomrow">
             <canvas id="scroll" height="16" title="Drag to move along the song"></canvas>
             <span class="seg">
@@ -45,9 +47,6 @@
               <button id="zoomFit" title="Show the whole song (0)">Fit</button>
             </span>
           </div>
-          <div class="hint">Lanes show where each part plays exposed: bright = alone on the record, dim = only as a stem.
-            Click a box to open it, drag across a lane to grab your own bars, click the waveform to listen from there.
-            Scroll to zoom, shift+scroll or drag the bar to move along.</div>
         </div>
       </section>
 
@@ -68,18 +67,15 @@
           </div>
           <div class="group">
             <span class="label">Start</span>
-            <button data-move="start,-1" title="Start a bar earlier">−1 bar</button>
-            <button data-move="start,1" title="Start a bar later">+1 bar</button>
+            <span class="seg"><button data-move="start,-1" title="Start a bar earlier">◀</button><button data-move="start,1" title="Start a bar later">▶</button></span>
           </div>
           <div class="group">
             <span class="label">End</span>
-            <button data-move="end,-1" title="End a bar earlier">−1 bar</button>
-            <button data-move="end,1" title="End a bar later">+1 bar</button>
+            <span class="seg"><button data-move="end,-1" title="End a bar earlier">◀</button><button data-move="end,1" title="End a bar later">▶</button></span>
           </div>
           <div class="group">
             <span class="label">Move</span>
-            <button data-move="both,-1" title="Move the whole loop a bar earlier">◀ bar</button>
-            <button data-move="both,1" title="Move the whole loop a bar later">bar ▶</button>
+            <span class="seg"><button data-move="both,-1" title="Move the whole loop a bar earlier">◀</button><button data-move="both,1" title="Move the whole loop a bar later">▶</button></span>
           </div>
           <div class="group">
             <span class="label">Chops</span>
@@ -92,9 +88,7 @@
           </div>
           <div class="group">
             <span class="label">Tune</span>
-            <button id="tuneDown" title="Down a semitone">−</button>
-            <span id="tune" class="num">0</span>
-            <button id="tuneUp" title="Up a semitone">+</button>
+            <span class="seg"><button id="tuneDown" title="Down a semitone">−</button><span id="tune" class="num segnum">0</span><button id="tuneUp" title="Up a semitone">+</button></span>
           </div>
         </div>
 
@@ -103,43 +97,33 @@
         <div class="lower">
           <div class="transport">
             <button id="playLoop" class="round big" title="Play the loop (Space)">▶</button>
-            <div id="tempo" class="tempo">
-              <div class="trow">
+            <div class="side">
+              <div class="srow">
                 <span class="label">Tempo</span>
                 <span id="tmode" class="seg">
                   <button data-m="off" title="As it is on the record">off</button><button data-m="stretch" title="Change the tempo, keep the pitch">stretch</button><button data-m="speed" title="Like the record at another speed: the pitch follows the tempo">speed</button>
                 </span>
               </div>
-              <div class="trow">
+              <div class="srow sub">
                 <span id="tfrom" class="num"></span><span class="arrow">→</span>
                 <input id="tbpm" type="number" min="30" max="300" step="0.1" title="This sample's tempo; leave it empty to follow the project tempo (bottom of the page)">
                 <span class="unit">bpm</span>
               </div>
-              <div id="tnote" class="tnote"></div>
-            </div>
-            <div id="midi" class="midi">
-              <div class="mrow">
+              <div id="tnote" class="note sub"></div>
+              <div class="srow">
                 <span class="label">MIDI</span>
                 <button id="midiOn" title="Play the pads from a MIDI pad controller">connect</button>
               </div>
-              <div class="mrow">
-                <span class="label"></span>
-                <select id="midiMap" title="Which note plays which pad" hidden>
-                  <option value="chromatic">notes 36–52</option>
-                  <option value="mpc">MPC classic</option>
+              <div id="midiMore" class="srow sub" hidden>
+                <select id="midiMap" title="Which note plays which pad">
+                  <option value="chromatic" title="What most pad controllers send on bank A: 36–51 are A01–A16, 52 is the whole loop">36–52</option>
+                  <option value="mpc" title="The MPC's classic note map">MPC</option>
                   <option value="learned">learned</option>
                 </select>
-                <button id="midiLearn" title="Hit each pad on the controller in turn: A01 to A16, then the whole-loop pad" hidden>learn</button>
-                <button id="midiVel" class="on" title="Hit harder, play louder, like the MPC. Off: every hit at full level" hidden>vel</button>
+                <button id="midiLearn" title="Hit each pad on the controller in turn: A01 to A16, then the whole-loop pad">learn</button>
+                <button id="midiVel" class="toggle on" title="Hit harder, play louder, like the MPC. Off: every hit at full level">vel</button>
               </div>
-              <div id="midiNote" class="tnote"></div>
-            </div>
-            <div class="help">
-              <p><kbd>Space</kbd> loop &nbsp; <kbd>K</kbd> keep &nbsp; <kbd>P</kbd> song &nbsp; <kbd>Esc</kbd> stop</p>
-              <p>Pads play from the keyboard like the MPC software:<br>
-                <kbd>Z X C V</kbd> A01–04 &nbsp; <kbd>A S D F</kbd> 05–08<br>
-                <kbd>Q W E R</kbd> 09–12 &nbsp; <kbd>1 2 3 4</kbd> 13–16 &nbsp; <kbd>L</kbd> loop</p>
-              <p>Drag a chop line in the waveform to move it. Click a chop to hear it.</p>
+              <div id="midiNote" class="note sub"></div>
             </div>
           </div>
           <div id="fx" class="fx">
@@ -173,6 +157,31 @@
   </footer>
 
   <div id="toast" role="status"></div>
+
+  <dialog id="helpDlg">
+    <form method="dialog"><button class="x" title="Close (Esc)">×</button></form>
+    <h3>Keys</h3>
+    <table class="keys">
+      <tr><td><kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd><kbd>V</kbd></td><td>pads A01–A04</td>
+          <td><kbd>Space</kbd> <kbd>L</kbd></td><td>play / stop the loop</td></tr>
+      <tr><td><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd></td><td>pads A05–A08</td>
+          <td><kbd>K</kbd></td><td>keep the sample</td></tr>
+      <tr><td><kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd></td><td>pads A09–A12</td>
+          <td><kbd>P</kbd></td><td>play the song</td></tr>
+      <tr><td><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd></td><td>pads A13–A16</td>
+          <td><kbd>Esc</kbd></td><td>stop</td></tr>
+      <tr><td><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></td><td>zoom in, out, whole song</td>
+          <td><kbd>?</kbd></td><td>this help</td></tr>
+    </table>
+    <h3>The song</h3>
+    <p>Each lane shows where a part plays: bright where it's alone on the record, dim where it's only
+      there as a stem. Click a box to open that sample; drag across a lane to grab your own bars.
+      Click the waveform to listen from there. Scroll to zoom; shift+scroll or drag the bar under it to move along.</p>
+    <h3>The sample</h3>
+    <p>Drag a chop line to move it; click a chop to hear it. Effects are printed into the export,
+      in the order of the chain: drag a module by its name to move it, click the name to switch it on or off.
+      Double-click a knob to reset it; hold Shift for fine moves.</p>
+  </dialog>
   <script src="app.js"></script>
 </body>
 </html>

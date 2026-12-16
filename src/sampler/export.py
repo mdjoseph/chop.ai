@@ -31,9 +31,22 @@ def slug(name: str, limit: int = 10) -> str:
 _JUNK = re.compile(r"\s*[(\[][^)\]]*(kbps|mp3|converter|official|audio|video|lyric|remaster|\bhq\b|\bhd\b)[^)\]]*[)\]]", re.I)
 
 
+def unmangle(name: str) -> str:
+    """A name whose UTF-8 was read as Latin-1 somewhere on its way here (WÃ¼rzburger), put back
+    (Würzburger). Anything else is left as it is."""
+    if not re.search("Ã[^\x00-\x7f]|Â[\x80-\xbf]", name):
+        return name
+    for enc in ("cp1252", "latin-1"):
+        try:
+            return name.encode(enc).decode("utf-8")
+        except UnicodeError:
+            pass
+    return name
+
+
 def title(name: str) -> str:
     """Folder name for a song: its real title, minus junk, safe on the MPC's FAT32/exFAT drives."""
-    s = _JUNK.sub("", name)
+    s = _JUNK.sub("", unmangle(name))
     s = re.sub(r'[\\/:*?"<>|]+', " ", s)
     s = re.sub(r"\s+", " ", s).strip(" .")
     return s[:60].rstrip(" .") or "song"

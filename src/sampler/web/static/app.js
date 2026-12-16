@@ -344,7 +344,11 @@ function drawSong() {
     l.globalAlpha = 1;
   });
   // boxes for samples
-  for (const s of laneSamples()) {
+  const boxes = laneSamples();
+  const nextStart = (s) => Math.min(LW, ...boxes
+    .filter((o) => o.kind === s.kind && d.beats[o.start] > d.beats[s.start])
+    .map((o) => tx(d.beats[o.start], LW)));
+  for (const s of boxes) {
     const r = KINDS.indexOf(s.kind), y = r * rowH;
     const x0 = tx(d.beats[s.start], LW), x1 = tx(d.beats[s.end], LW);
     const open = S.sample && S.sample.name === s.name && S.sample.song === s.song;
@@ -359,10 +363,13 @@ function drawSong() {
     l.font = `600 10px ${css("--mono")}`;
     const tw = l.measureText(label).width + 6;
     const lx = Math.max(x0, LABEL_W);              // keep the name in view when the box starts off screen
-    if (lx + 8 < x1) {
+    if (lx + 14 < x1) {                            // the name stops where the next box starts
+      l.save();
+      l.beginPath(); l.rect(lx + 2, y + 3, Math.max(x1, nextStart(s)) - lx - 5, 13); l.clip();
       l.fillRect(lx + 2, y + 3, tw, 13);
       l.fillStyle = kept ? css("--accent") : "#fff";
       l.fillText(label, lx + 5, y + 13);
+      l.restore();
     }
   }
   // a selection being dragged out
@@ -1649,9 +1656,11 @@ function midiInputs() {
 
 function renderMidi() {
   const on = !!M.access, ins = midiInputs();
-  $("#midiOn").textContent = on ? "off" : "connect";
-  $("#midiOn").title = on ? "Stop listening to MIDI" : "Play the pads from a MIDI pad controller";
-  for (const id of ["#midiMap", "#midiLearn", "#midiVel"]) $(id).hidden = !on;
+  $("#midiOn").textContent = on ? "on" : "connect";
+  $("#midiOn").classList.toggle("toggle", on);
+  $("#midiOn").classList.toggle("on", on);
+  $("#midiOn").title = on ? "Listening to MIDI: click to stop" : "Play the pads from a MIDI pad controller";
+  $("#midiMore").hidden = !on;
   $("#midiMap").value = M.map;
   $("#midiMap").querySelector('[value="learned"]').disabled = !M.learned;
   $("#midiVel").classList.toggle("on", M.vel);
@@ -1759,6 +1768,15 @@ $("#midiVel").onclick = () => { M.vel = !M.vel; localStorage.setItem("chop.midi.
   } catch {}
 })();
 
+// ------------------------------------------------------------------ help
+
+function toggleHelp() {
+  const d = $("#helpDlg");
+  if (d.open) d.close(); else d.showModal();
+}
+$("#helpBtn").onclick = toggleHelp;
+$("#helpDlg").onclick = (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); };   // click outside
+
 // ------------------------------------------------------------------ keyboard
 
 window.addEventListener("keydown", (e) => {
@@ -1769,6 +1787,7 @@ window.addEventListener("keydown", (e) => {
   if (e.repeat) return;
   if (k === " ") { toggleLoop(); return; }
   if (k === "escape") { if (M.learning) endLearn(); else stopAll(); return; }
+  if (k === "?") { toggleHelp(); return; }
   if (k === "p") { playSong(); return; }
   if (k === "k") { keep(); return; }
   if (k === "l") { toggleLoop(); return; }

@@ -1632,11 +1632,12 @@ $("#export").onclick = async () => {
         const one = { name: k.name, kind: k.kind, start: k.start, end: k.end, source: k.source, cuts: k.cuts, tune: k.tune, zero: !!k.zero, mono: !!k.sumMono,
                       bpm: targetBpm(k), smode: stretchOf(k).mode === "speed" ? "speed" : "stretch", length: k.length };
         if (fxActive(k.fx)) Object.assign(one, await printedAudio(k));
+        if (typeof seqPatternsFor === "function") one.patterns = seqPatternsFor(keyOf(k));
         samples.push(one);
       }
       const r = await (await api("/api/export", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ song, dest, samples, bundle }),
+        body: JSON.stringify({ song, dest, samples, bundle, bpm: typeof seqBpm === "function" ? +seqBpm().toFixed(2) : 90 }),
       })).json();
       count += r.written.length;
       folder = r.folder;
@@ -1837,6 +1838,10 @@ const k0 = (e) => e.key.toLowerCase();
 window.addEventListener("keydown", (e) => {
   const el = e.target instanceof Element ? e.target : null;
   if (el && el.closest("select, input, textarea")) return;
+  if ($("#recDlg").open) {                     // recording: Space starts and stops it, nothing else
+    if (e.key === " ") { e.preventDefault(); if (!e.repeat) $("#recGo").click(); }
+    return;
+  }
   if (k0(e) === "?") { toggleHelp(); return; }
   if (S.mode === "seq" && seqKey(e)) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;

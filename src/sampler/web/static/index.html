@@ -18,6 +18,7 @@
         <small class="mouseonly">or click to browse</small>
         <strong class="touchonly">Add songs</strong>
       </label>
+      <button id="recBtn" class="recbtn" title="Record from a turntable, a mixer or any input on this computer">● Record in</button>
       <div id="update" class="update" hidden></div>
       <ul id="songs"></ul>
       <div id="libpath" class="libpath"></div>
@@ -180,6 +181,7 @@
             <span class="fxnote">Click a bar on a kit's row to put its current pattern there, click a block to take it out. Click the numbers to set where it plays from.</span>
             <span class="seg"><button id="sqBarsLess" title="4 bars shorter">−</button><span id="sqBars" class="num segnum">16</span><button id="sqBarsMore" title="4 bars longer">+</button></span><span class="unit">bars</span>
             <button id="sqBounce" title="Render the song to a WAV">Bounce WAV</button>
+            <button id="sqMidi" title="The song as a MIDI file, a track per kit, for the MPC: notes are the kits' pads (A01 = 36)">MIDI</button>
           </div>
           <div id="sqSongWrap" class="sqscroll"><canvas id="sqSong"></canvas></div>
         </div>
@@ -242,7 +244,12 @@
       pads (keys, screen or MIDI) and the pattern loops while you add more. Hits snap to Quantize; click the grid to add
       or take out a hit. <kbd>Space</kbd> plays every kit's current pattern together, so you can layer them; M and S mute
       and solo a kit. In the Song, click a bar on a kit's row to put its pattern there; <kbd>P</kbd> plays it, and
-      <b>Bounce WAV</b> renders it. <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes.</p>
+      <b>Bounce WAV</b> renders it, <b>MIDI</b> saves it for the MPC, and <b>Export kits</b> puts each kit's patterns in its
+      folder as MIDI files (A01 is note 36, as in the kits' programs). <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes.</p>
+    <h3>Record in</h3>
+    <p><b>● Record in</b> (under Add songs) records from a turntable, a mixer or any input on this computer. Set the level
+      so the CLIP light stays dark, press <kbd>Space</kbd> or ● to start and stop; it trims the silence around the record,
+      then adds it to the library and analyses it.</p>
     <h3>On your phone</h3>
     <p id="phoneInfo">Open chop.ai on the computer to see how.</p>
     <h3>The sample</h3>
@@ -251,7 +258,27 @@
       Double-click a knob to reset it; hold Shift for fine moves.</p>
   </dialog>
   <script src="app.js"></script>
+  <dialog id="recDlg" class="recdlg">
+    <button class="x" title="Close (Esc)">×</button>
+    <h3>Record in</h3>
+    <p class="recsub">From a turntable (through a phono preamp or a mixer), a mixer or an audio interface plugged
+      into this computer. It goes into the library as a WAV and is analysed like any song.</p>
+    <div class="recrow"><span class="label">Input</span><select id="recIn"></select>
+      <button id="recMon" class="toggle" title="Hear the input through chop.ai. It comes a little late: leave it off if you hear the turntable already">monitor</button></div>
+    <div class="recrow"><canvas id="recMeter" height="30"></canvas><span id="recDb" class="num">–∞</span>
+      <button id="recClip" class="clip" title="Lights if the input clipped; click to reset. Turn the level down until it stays dark">CLIP</button></div>
+    <div id="recNote" class="note"></div>
+    <div class="recrow"><button id="recGo" class="recgo" title="Space">● Record</button><span id="recTime" class="rectime">0:00.0</span></div>
+    <div id="recTake" hidden>
+      <canvas id="recWave" height="56"></canvas>
+      <div class="recrow"><button id="recListen">▶ listen</button><span id="recKept" class="note"></span></div>
+      <label class="recrow check"><input type="checkbox" id="recTrim" checked> Trim the silence before the needle drops and after it lifts</label>
+      <div class="recrow"><span class="label">Name</span><input id="recName" type="text" spellcheck="false"></div>
+      <div class="recrow end"><button id="recDiscard">Discard</button><button id="recSave" class="primary">Add to library and analyse</button></div>
+    </div>
+  </dialog>
   <script src="seq.js"></script>
+  <script src="rec.js"></script>
   <script src="tour.js"></script>
 </body>
 </html>

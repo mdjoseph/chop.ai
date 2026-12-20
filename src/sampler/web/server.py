@@ -36,6 +36,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import chopper
+from .. import midi
 from .. import stretch as stretcher
 from ..analysis import Track, _file_hash, analyze, is_cached
 from ..audio import SR
@@ -352,6 +353,22 @@ def song(name: str, top: int = 6):
     }
 
 
+class NoteIn(BaseModel):
+    t: float = Field(ge=0, le=1024)      # beats from the start (swing already in)
+    pad: int = Field(ge=1, le=64)
+    v: float = Field(ge=0, le=1)
+    len: float = Field(gt=0, le=64)      # beats
+
+    def hit(self) -> midi.Hit:
+        return midi.Hit(self.t, self.pad, self.v, self.len)
+
+
+class PatternIn(BaseModel):
+    name: str = Field(pattern=r"^[A-H]$")
+    bars: int = Field(ge=1, le=8)
+    notes: list[NoteIn] = Field(max_length=4096)
+
+
 class SampleIn(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$")
     kind: str
@@ -367,6 +384,7 @@ class SampleIn(BaseModel):
     mono: bool = False   # sum left and right into a mono WAV (after the effects)
     audio: str | None = None   # the loop with effects printed, rendered by the page: base64 float32, one channel after another
     channels: int = 2
+    patterns: list[PatternIn] = Field(default=[], max_length=8)   # the sequencer's, written as MIDI files
 
 
 class ExportIn(BaseModel):
@@ -374,6 +392,7 @@ class ExportIn(BaseModel):
     dest: str
     samples: list[SampleIn]
     bundle: str | None = None   # dest "download": the kits of one export, zipped for the phone after
+    bpm: float = Field(default=90, ge=30, le=300)   # the sequencer's tempo, for the patterns' MIDI files
 
 
 def _home_label(p: Path) -> str:
@@ -437,6 +456,24 @@ def _printed(s: SampleIn, loop: np.ndarray) -> np.ndarray:
     return x
 
 
+class TrackIn(BaseModel):
+    name: str = Field(max_length=64)
+    notes: list[NoteIn] = Field(max_length=20000)
+
+
+class SongMidiIn(BaseModel):
+    bpm: float = Field(ge=30, le=300)
+    bars: int = Field(ge=1, le=256)
+    tracks: list[TrackIn] = Field(max_length=64)
+
+
+@app.post("/api/song.mid")
+def song_mid(req: SongMidiIn):
+    """The sequencer's song as a MIDI file, a track per kit, for the page to download."""
+    data = midi.song_midi(req.bpm, req.bars, [(t.name, [n.hit() for n in t.notes]) for t in req.tracks])
+    return Response(data, media_type="audio/midi")
+
+
 @app.post("/api/export")
 def export_kits(req: ExportIn):
     if req.dest == DOWNLOAD:
@@ -478,6 +515,10 @@ def export_kits(req: ExportIn):
             if old.is_dir():
                 shutil.rmtree(old)
         write_sample(folder, f"{short}-{s.name}", loop, {len(regions): regions}, s.tune)
+        for pat in s.patterns:
+            if pat.notes:
+                data = midi.pattern_midi(f"{s.name} {pat.name}", req.bpm, pat.bars, [n.hit() for n in pat.notes])
+                (folder / f"{short}-{s.name}-pattern-{pat.name}.mid").write_bytes(data)
         written.append(str(folder))
     return {"folder": str(d), "written": written}
 

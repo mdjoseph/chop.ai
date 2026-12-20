@@ -62,6 +62,7 @@ chop *.mp3                                        # a whole folder
   brk1 2bar 92bpm mix/
     <song>-brk1-loop.wav        the whole loop, starts just ahead of the first hit
     <song>-brk1-8.xpm           MPC drum kit: chops on A01-A08, whole loop on B01
+    <song>-brk1-pattern-A.mid   the sequencer's patterns for this kit, if it has any (web app)
   mel1 2bar 92bpm stem/
   mel2 4bar 92bpm mix fx/       effects printed in (web app)
   bas1 ...
@@ -200,6 +201,14 @@ the file and its analysis (exported kits stay).
   it starts after any intro, the first time round with no voice over it, and exactly a whole
   number of times round long so it plays round seamlessly. The song's line says "one 4-bar
   loop, 8 times round". Other times round that differ (a voice over it, a fill) are still offered.
+- **Record in**: **● Record in** under Add songs records from a turntable (through a phono
+  preamp or a mixer), a mixer or an audio interface plugged into the computer. Pick the input,
+  set the level so the CLIP light stays dark (**monitor** plays it through chop.ai if you can't
+  hear it already), press **Space** or **●** to start and stop. The silence before the needle
+  drops and after it lifts is trimmed (you can see what's kept, and listen); **Add to library
+  and analyse** saves it as a 24-bit WAV at the input's own rate in today's folder and analyses
+  it, and it opens when it's ready. The audio is taken raw: no noise suppression or automatic
+  gain. The browser asks once to use the input. It works on the computer itself, not from a phone.
 - **Pads**: laid out like the MPC, A01 bottom left. Keys as in the MPC software: Z X C V,
   A S D F, Q W E R, 1 2 3 4. Space plays the loop, Esc stops, P plays the song; **?** (or the
   ? by the logo) shows every key and how the overview and editor work.
@@ -236,6 +245,11 @@ an SP-303's pattern sequencer, to hear what the chops could become before you ta
 - **Song**: click a bar on a kit's row to put its current pattern there, click a block to take it
   out, click the bar numbers to set where it plays from. **P** plays it; **Bounce WAV** renders the
   whole song to a 24-bit WAV.
+- **MIDI for the MPC**: **Export kits** also writes each kit's patterns into its folder as MIDI
+  files (`…-pattern-A.mid`, exactly the pattern's length so it loops), and **MIDI** downloads the
+  song as one file with a track per kit. The notes are the kit programs' pads (A01 is note 36,
+  A02 37…), so on the MPC load the kit's program on a track, import the MIDI file into it, and it
+  plays the same chops. Swing is in the timing, and the tempo is in the file.
 - **Tempo** is the project tempo: kits set to stretch or speed follow it. A kit at another tempo
   still plays its chops, and the sequencer says so.
 - Ctrl+Z undoes. Everything is saved in the browser.

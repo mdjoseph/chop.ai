@@ -2,7 +2,7 @@
 print console messages and page errors. For checking the UI without a person at the screen.
 
 usage: python tools/browser_check.py URL OUT.png [JS-step ...]
-(CHOP_SHOT_FULL=1: screenshot the whole page)
+(CHOP_SHOT_FULL=1: screenshot the whole page; CHOP_SHOT_PHONE=1: a phone; CHOP_FAKE_MIC=file.wav: a fake audio input)
 Each JS step is evaluated in the page (awaited), with a short pause after it.
 """
 
@@ -24,7 +24,12 @@ async def main(url: str, out: str, steps: list[str]) -> None:
     chrome = subprocess.Popen([
         "google-chrome", "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
         "--remote-debugging-port=9333", f"--user-data-dir={profile}", "--window-size=1500,1050",
-        "--autoplay-policy=no-user-gesture-required", "about:blank",
+        "--autoplay-policy=no-user-gesture-required",
+        # CHOP_FAKE_MIC=file.wav: a fake audio input that plays that file once
+        *([ "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+            f"--use-file-for-fake-audio-capture={os.environ['CHOP_FAKE_MIC']}%noloop"]
+          if os.environ.get("CHOP_FAKE_MIC") else []),
+        "about:blank",
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(50):

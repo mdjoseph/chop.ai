@@ -346,7 +346,7 @@ function renderTransport() {
   $("#sqQuant").value = SQ.quant;
   $("#sqClick").classList.toggle("on", SQ.click);
   $("#sqBars").textContent = SQ.bars;
-  $("#sqBounce").disabled = !SQ.song.some((pl) => S.kept.has(pl.kit));
+  $("#sqBounce").disabled = $("#sqMidi").disabled = !SQ.song.some((pl) => S.kept.has(pl.kit));
   $("#sqUndo").disabled = !Q.undo.length;
 }
 
@@ -633,6 +633,73 @@ function seqKey(e) {
   return false;
 }
 
+// ---------------------------------------------------------------- MIDI
+// The patterns go into each kit's export folder as MIDI files and the song downloads as one, a
+// track per kit; notes are the kit programs' pad notes (A01 = 36). Swing is in the times, and
+// each hit lasts as long as its chop, or until the kit's next hit (one voice per kit).
+
+function chopBeats(key, pad) {
+  const k = S.kept.get(key), a = loaded(key);
+  const cuts = a ? a.cuts : k.cuts, len = a ? a.buf.length : k.length;
+  if (!cuts || pad > cuts.length) return 0.25;
+  const frames = (pad < cuts.length ? cuts[pad] : len) - cuts[pad - 1];
+  return frames / SR / 2 ** ((k.tune || 0) / 12) / spb();
+}
+
+// hits {t (beats, swing in), pad, v} -> the same with len, inside span beats
+function midiHits(key, hits, span) {
+  const hs = hits.filter((h) => h.t >= 0 && h.t < span).sort((x, y) => x.t - y.t);
+  return hs.map((h, i) => {
+    const next = i + 1 < hs.length ? hs[i + 1].t : span;
+    const len = Math.max(1 / 64, Math.min(chopBeats(key, h.pad), next - h.t));
+    return { t: +h.t.toFixed(5), pad: h.pad, v: +Math.max(0, Math.min(1, h.v)).toFixed(3), len: +len.toFixed(5) };
+  });
+}
+
+// a kit's patterns with hits in them, for the export
+function seqPatternsFor(key) {
+  const d = SQ.kits[key];
+  if (!d) return [];
+  return d.pats.map((p, i) => ({ name: PAT_LETTERS[i], bars: p.bars,
+    notes: midiHits(key, p.notes.map((n) => ({ ...n, t: swung(n.t) })), p.bars * BEATS) }))
+    .filter((p) => p.notes.length);
+}
+
+async function songMidi() {
+  try {
+    const end = songEnd() * BEATS, tracks = [];
+    for (const { key, k } of kits()) {
+      const hits = [];
+      for (const pl of SQ.song) {
+        if (pl.kit !== key) continue;
+        const p = kitData(key).pats[pl.pat];
+        if (!p) continue;
+        const start = pl.bar * BEATS, stop = start + p.bars * BEATS;
+        for (const n of p.notes) { const t = start + swung(n.t); if (t < stop) hits.push({ ...n, t }); }
+      }
+      if (hits.length) tracks.push({ name: `${k.name} ${k.title || ""}`.trim().slice(0, 64), notes: midiHits(key, hits, end) });
+    }
+    if (!tracks.length) { toast("Put some patterns in the song first"); return; }
+    const r = await api("/api/song.mid", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bpm: +seqBpm().toFixed(2), bars: songEnd(), tracks }) });
+    download(await r.blob(), `chop song ${stamp()}.mid`);
+    toast(`MIDI: ${tracks.length} track${tracks.length > 1 ? "s" : ""}, ${songEnd()} bars. Notes are the kits' pads, A01 = 36`);
+  } catch (e) { toast(`MIDI: ${e.message}`, true); }
+}
+$("#sqMidi").onclick = songMidi;
+
+function stamp() {
+  const d = new Date(), p2 = (x) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}${p2(d.getMinutes())}`;
+}
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.download = name;
+  a.href = URL.createObjectURL(blob);
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
 // ---------------------------------------------------------------- bounce
 
 async function bounce() {
@@ -647,13 +714,7 @@ async function bounce() {
     const buses = new Map(), last = new Map(), t0 = 0;
     for (const e of eventsIn("song", 0, end)) hit(ctx, e.key, e.pad, e.v, t0 + e.b * spb(), buses, last, null);
     const out = await ctx.startRendering();
-    const blob = wav24(out);
-    const a = document.createElement("a");
-    const d = new Date(), pad2 = (x) => String(x).padStart(2, "0");
-    a.download = `chop sketch ${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}${pad2(d.getMinutes())}.wav`;
-    a.href = URL.createObjectURL(blob);
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    download(wav24(out), `chop sketch ${stamp()}.wav`);
     toast(`Bounced ${songEnd()} bars at ${+seqBpm().toFixed(1)} bpm`);
   } catch (e) { console.error(e); toast(`Bounce: ${e.message}`, true); }
   finally { btn.textContent = "Bounce WAV"; renderTransport(); }

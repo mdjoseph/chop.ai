@@ -10,7 +10,7 @@ const TOUR = [
       while it runs, so try things as you go.`,
     hint: matchMedia("(pointer: coarse)").matches ? "" : `<kbd>→</kbd> next · <kbd>←</kbd> back · <kbd>Esc</kbd> end` },
   { lib: true, sel: "#drop", title: "Add songs",
-    body: `Drop songs here, or click to pick them. Each one is analysed once, about 3 minutes:
+    body: `Drop songs here, or click to pick them. <b>● Record in</b> records from a turntable or any input on this computer. Each one is analysed once, about 3 minutes:
       it's split into drums, bass, melody and vocals, its beats and bars are found, and the best loops are picked out.
       After that it opens instantly.` },
   { lib: true, sel: ["#songs", "#libpath"], title: "Your library",

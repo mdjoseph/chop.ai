@@ -14,18 +14,26 @@
       </div>
       <label id="drop" class="drop">
         <input type="file" id="file" multiple accept="audio/*,.mp3,.wav,.flac,.m4a,.aiff" hidden>
-        <strong>Drop songs here</strong>
-        <small>or click to browse</small>
+        <strong class="mouseonly">Drop songs here</strong>
+        <small class="mouseonly">or click to browse</small>
+        <strong class="touchonly">Add songs</strong>
       </label>
       <div id="update" class="update" hidden></div>
       <ul id="songs"></ul>
       <div id="libpath" class="libpath"></div>
     </aside>
 
+    <div id="libShade"></div>
     <main>
+      <div class="phonebar">
+        <button id="libBtn">☰ Songs</button>
+        <span class="logo">chop<span>.ai</span></span>
+        <button id="helpBtn2" class="helpbtn" title="Help">?</button>
+      </div>
       <section id="empty" class="empty">
         <p>Pick a song from the library.</p>
         <p class="sub">New songs need analysing first (about 3 minutes each). After that they open instantly.</p>
+        <button class="tourlink" onclick="startTour()">New here? Take the tour</button>
       </section>
 
       <section id="song" hidden>
@@ -160,6 +168,7 @@
 
   <dialog id="helpDlg">
     <form method="dialog"><button class="x" title="Close (Esc)">×</button></form>
+    <button id="tourBtn" class="tourbtn">Take the tour</button>
     <h3>Keys</h3>
     <table class="keys">
       <tr><td><kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd><kbd>V</kbd></td><td>pads A01–A04</td>
@@ -177,11 +186,14 @@
     <p>Each lane shows where a part plays: bright where it's alone on the record, dim where it's only
       there as a stem. Click a box to open that sample; drag across a lane to grab your own bars.
       Click the waveform to listen from there. Scroll to zoom; shift+scroll or drag the bar under it to move along.</p>
+    <h3>On your phone</h3>
+    <p id="phoneInfo">Open chop.ai on the computer to see how.</p>
     <h3>The sample</h3>
     <p>Drag a chop line to move it; click a chop to hear it. Effects are printed into the export,
       in the order of the chain: drag a module by its name to move it, click the name to switch it on or off.
       Double-click a knob to reset it; hold Shift for fine moves.</p>
   </dialog>
   <script src="app.js"></script>
+  <script src="tour.js"></script>
 </body>
 </html>

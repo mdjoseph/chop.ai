@@ -29,9 +29,10 @@ const $ = (sel) => document.querySelector(sel);
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
+  if (r.status === 401 && !path.startsWith("/api/pin")) { location.replace("/pin.html"); throw new Error("enter the PIN"); }
   if (!r.ok) {
     let msg = r.statusText;
-    try { msg = (await r.json()).detail || msg; } catch {}
+    try { const d = (await r.json()).detail; msg = (Array.isArray(d) ? d.map((x) => x.msg).join("; ") : d) || msg; } catch {}
     throw new Error(msg);
   }
   return r;
@@ -153,7 +154,7 @@ function songItem(s) {
       row.appendChild(x);
     }
     li.onclick = () => {
-      if (s.state === "ready") openSong(s.name);
+      if (s.state === "ready") { closeLibrary(); openSong(s.name); }
       else if (s.state === "new") analyse(s.name);
     };
     return li;
@@ -240,7 +241,9 @@ async function openSong(name) {
     $("#empty").hidden = true;
     $("#song").hidden = false;
     $("#songTitle").textContent = d.title;
-    $("#songMeta").textContent = `${fmtTime(d.duration)}  ·  ${d.tempo} bpm  ·  key ${d.key}  ·  ${d.bars.length} bars  ·  ${d.picks.length} samples found`;
+    const looped = d.picks.find((p) => p.repeats);
+    const loopNote = looped ? `  ·  one ${looped.bars}-bar loop, ${looped.repeats} times round` : "";
+    $("#songMeta").textContent = `${fmtTime(d.duration)}  ·  ${d.tempo} bpm  ·  key ${d.key}  ·  ${d.bars.length} bars${loopNote}  ·  ${d.picks.length} samples found`;
     renderSongs();
     sizeCanvases();
     const first = d.picks.find((p) => p.kind === "melody") || d.picks[0];
@@ -253,7 +256,7 @@ async function openSong(name) {
 
 function sampleFromPick(p) {
   return { song: S.song.name, name: p.name, kind: p.kind, start: p.start, end: p.end, source: p.source,
-           n: p.chops, mode: "grid", tune: 0, found: true };
+           n: p.chops, mode: "grid", tune: 0, found: true, ...(p.repeats ? { theLoop: true } : {}) };
 }
 
 // the part of the song the overview shows: all of it, or a zoomed-in stretch (S.view)
@@ -265,7 +268,7 @@ function sizeCanvases() {
   for (const id of ["wave", "lanes", "loop", "scroll"]) {
     const c = $("#" + id);
     const w = c.clientWidth || c.parentElement.clientWidth;
-    const h = +c.getAttribute("height");
+    const h = +(c.dataset.h || (c.dataset.h = c.getAttribute("height")));   // CSS height; the attribute becomes pixels
     c.width = Math.round(w * devicePixelRatio);
     c.height = Math.round(h * devicePixelRatio);
     c.style.height = h + "px";
@@ -490,7 +493,7 @@ function drawScroll() {
   $("#zoomFit").disabled = !S.view;
 }
 
-$("#scroll").addEventListener("mousedown", (e) => {
+$("#scroll").addEventListener("pointerdown", (e) => {
   if (!S.song) return;
   const r = e.target.getBoundingClientRect(), t = ((e.clientX - r.left) / r.width) * S.song.duration;
   const v = view(), span = v.t1 - v.t0;
@@ -531,7 +534,7 @@ $("#wave").addEventListener("click", (e) => {
 });
 
 const lanes = $("#lanes");
-lanes.addEventListener("mousedown", (e) => {
+lanes.addEventListener("pointerdown", (e) => {
   if (!S.song) return;
   const r = lanes.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
   if (x < LABEL_W) return;
@@ -539,7 +542,7 @@ lanes.addEventListener("mousedown", (e) => {
   const i = barAt(x, r.width);
   S.drag = { type: "lane", row, i0: i, i1: i, x0: x, moved: false };
 });
-window.addEventListener("mousemove", (e) => {
+window.addEventListener("pointermove", (e) => {
   if (S.drag && S.drag.type === "lane") {
     const r = lanes.getBoundingClientRect(), x = e.clientX - r.left;
     if (Math.abs(x - S.drag.x0) > 4) S.drag.moved = true;
@@ -551,7 +554,14 @@ window.addEventListener("mousemove", (e) => {
     moveScroll(e);
   }
 });
-window.addEventListener("mouseup", (e) => {
+// the browser took the touch over (a swipe up or down scrolls the page): drop the drag
+window.addEventListener("pointercancel", () => {
+  if (!S.drag) return;
+  const cut = S.drag.type === "cut";
+  S.drag = null;
+  if (cut) { renderEditorChrome(); renderPads(); drawLoop(); } else if (S.song) drawSong();
+});
+window.addEventListener("pointerup", (e) => {
   if (S.drag && S.drag.type === "lane") {
     const { row, i0, i1, moved, x0 } = S.drag;
     S.drag = null;
@@ -695,7 +705,7 @@ function renderEditorChrome() {
   $("#edTag").textContent = LANE_NAME[s.kind];
   $("#edTag").style.background = COLOR[s.kind];
   $("#edName").textContent = s.name;
-  $("#edMeta").textContent = `${sampleBars(s)} bar${sampleBars(s) > 1 ? "s" : ""}  ·  ${sampleBpm(s).toFixed(1)}${targetBpm(s) ? ` → ${+targetBpm(s).toFixed(1)}` : ""} bpm  ·  starts ${fmtTime(S.song.beats[s.start])}  ·  ${SOURCE_NAME[s.source]}${s.edited ? "  ·  chops moved by hand" : ""}`;
+  $("#edMeta").textContent = `${sampleBars(s)} bar${sampleBars(s) > 1 ? "s" : ""}  ·  ${sampleBpm(s).toFixed(1)}${targetBpm(s) ? ` → ${+targetBpm(s).toFixed(1)}` : ""} bpm  ·  starts ${fmtTime(S.song.beats[s.start])}  ·  ${SOURCE_NAME[s.source]}${s.theLoop && s.source === "mix" ? "  ·  the song's loop" : ""}${s.edited ? "  ·  chops moved by hand" : ""}`;
   const kept = S.kept.has(keyOf(s));
   $("#keep").innerHTML = `${kept ? "Update" : "Keep"} <kbd>K</kbd>`;
   const sel = $("#source");
@@ -739,6 +749,7 @@ document.querySelectorAll("[data-move]").forEach((b) => (b.onclick = () => {
 
 function moveBars(which, dir) {
   const s = S.sample, E = S.song.barEdges;
+  s.theLoop = false;          // moved, it isn't the song's loop any more
   const step = (v) => {
     const i = E.indexOf(v);
     if (i < 0) return E.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
@@ -826,17 +837,18 @@ const loopCanvas = $("#loop");
 function cutAt(x, W) {
   const s = S.sample;
   if (!s || !s.cuts) return -1;
-  for (let i = 1; i < s.cuts.length; i++) if (Math.abs(loopX(s.cuts[i], W) - x) <= 5) return i;
+  const reach = S.coarse ? 14 : 5;   // a finger needs more room than a mouse
+  for (let i = 1; i < s.cuts.length; i++) if (Math.abs(loopX(s.cuts[i], W) - x) <= reach) return i;
   return -1;
 }
-loopCanvas.addEventListener("mousemove", (e) => {
-  if (S.drag) return;
+loopCanvas.addEventListener("pointermove", (e) => {
+  if (S.drag || e.pointerType !== "mouse") return;
   const r = loopCanvas.getBoundingClientRect();
   const i = cutAt(e.clientX - r.left, r.width);
   loopCanvas.style.cursor = i > 0 ? "ew-resize" : "pointer";
   if (i !== (S.hover ?? -1)) { S.hover = i > 0 ? i : null; drawLoop(); }
 });
-loopCanvas.addEventListener("mousedown", (e) => {
+loopCanvas.addEventListener("pointerdown", (e) => {
   const s = S.sample;
   if (!s || !s.cuts) return;
   const r = loopCanvas.getBoundingClientRect(), x = e.clientX - r.left;
@@ -916,13 +928,13 @@ function renderPads() {
         len = `${(((z - a) / SR) * 1000 / 2 ** (s.tune / 12)).toFixed(0)} ms`;
       }
       b.innerHTML = `<span class="padname">A${String(pad).padStart(2, "0")}</span><span class="padlen">${len}</span><span class="padkey">${KEY_FOR_PAD[pad]}</span>`;
-      if (on) b.onmousedown = () => playPad(pad);
+      if (on) b.onpointerdown = (e) => { e.preventDefault(); playPad(pad); };
       el.appendChild(b);
     }
   }
   markLearn();
 }
-$("#loopPad").onmousedown = () => toggleLoop();
+$("#loopPad").onpointerdown = (e) => { e.preventDefault(); toggleLoop(); };
 
 function playPad(pad, level = 1) {
   const s = S.sample;
@@ -1410,35 +1422,45 @@ function renderFx() {
     name.className = "fxname";
     name.innerHTML = `<span class="grip">⠿</span><span class="pos">${pos + 1}</span><i></i>${m.name}`;
     name.title = `Click to turn ${m.name.toLowerCase()} on or off; drag to move it in the chain`;
-    name.draggable = true;
-    name.ondragstart = (e) => {
-      S.fxDrag = id;
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", id);
-      e.dataTransfer.setDragImage(mod, 20, 12);
-      requestAnimationFrame(() => mod.classList.add("dragging"));
+    // press the name: a tap switches the module on or off, a drag moves it along the chain
+    let press = null;
+    const target = (e) => {
+      const over = document.elementFromPoint(e.clientX, e.clientY);
+      const to = over && over.closest(".fxmod");
+      if (!to || to === mod || !rack.contains(to)) return null;
+      const r = to.getBoundingClientRect();
+      return { to, after: e.clientX > r.left + r.width / 2 };
     };
-    name.ondragend = () => { S.fxDrag = null; renderFx(); };
-    mod.ondragover = (e) => {
-      if (!S.fxDrag || S.fxDrag === id) return;
-      e.preventDefault();
-      const r = mod.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
-      mod.classList.toggle("dropbefore", !after);
-      mod.classList.toggle("dropafter", after);
+    const clearMarks = () => rack.querySelectorAll(".dropbefore, .dropafter").forEach((x) => x.classList.remove("dropbefore", "dropafter"));
+    name.onpointerdown = (e) => {
+      try { name.setPointerCapture(e.pointerId); } catch {}
+      press = { x: e.clientX, y: e.clientY, moved: false };
     };
-    mod.ondragleave = () => mod.classList.remove("dropbefore", "dropafter");
-    mod.ondrop = (e) => {
-      e.preventDefault();
-      const from = S.fxDrag, after = mod.classList.contains("dropafter");
-      if (!from || from === id) return;
-      const order = fx.order.filter((x) => x !== from);
-      order.splice(order.indexOf(id) + (after ? 1 : 0), 0, from);
+    name.onpointermove = (e) => {
+      if (!press) return;
+      if (!press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) return;
+      press.moved = true;
+      mod.classList.add("dragging");
+      clearMarks();
+      const t = target(e);
+      if (t) t.to.classList.add(t.after ? "dropafter" : "dropbefore");
+    };
+    name.onpointerup = (e) => {
+      if (!press) return;
+      const moved = press.moved;
+      press = null;
+      clearMarks();
+      mod.classList.remove("dragging");
+      if (!moved) { fx[m.id].on = !fx[m.id].on; mod.classList.toggle("on", fx[m.id].on); updateWet(); return; }
+      const t = target(e);
+      if (!t) return;
+      const order = fx.order.filter((x) => x !== id);
+      order.splice(order.indexOf(t.to.dataset.id) + (t.after ? 1 : 0), 0, id);
       fx.order = order;
-      S.fxDrag = null;
       renderFx();
       if (fxActive(fx)) updateWet();
     };
-    name.onclick = () => { fx[m.id].on = !fx[m.id].on; mod.classList.toggle("on", fx[m.id].on); updateWet(); };
+    name.onpointercancel = () => { press = null; clearMarks(); mod.classList.remove("dragging"); };
     const knobs = document.createElement("div");
     knobs.className = "knobs";
     for (const k of m.knobs) knobs.appendChild(knobEl(fx, m, k, mod));
@@ -1467,7 +1489,7 @@ function knobEl(fx, m, k, mod) {
   };
   let drag = null;
   el.onpointerdown = (e) => {
-    el.setPointerCapture(e.pointerId);
+    try { el.setPointerCapture(e.pointerId); } catch {}
     drag = { y: e.clientY, v: clamp(k.scale.from(fx[m.id][k.id])) };
   };
   el.onpointermove = (e) => {
@@ -1598,6 +1620,8 @@ $("#export").onclick = async () => {
   }
   $("#export").disabled = true;
   $("#export").textContent = "Exporting…";
+  // to the phone: every song's kits go in one zip, downloaded at the end
+  const bundle = dest === "download" ? [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("") : null;
   try {
     let count = 0, folder = "";
     for (const [song, kept] of bySong) {
@@ -1610,12 +1634,20 @@ $("#export").onclick = async () => {
       }
       const r = await (await api("/api/export", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ song, dest, samples }),
+        body: JSON.stringify({ song, dest, samples, bundle }),
       })).json();
       count += r.written.length;
       folder = r.folder;
     }
-    toast(`Exported ${count} kit${count > 1 ? "s" : ""} to ${bySong.size > 1 ? dest : folder}`);
+    if (bundle) {
+      const a = document.createElement("a");
+      a.href = `/api/download/${bundle}`;
+      a.download = "";
+      document.body.appendChild(a); a.click(); a.remove();
+      toast(`Downloading ${count} kit${count > 1 ? "s" : ""} as a zip`);
+    } else {
+      toast(`Exported ${count} kit${count > 1 ? "s" : ""} to ${bySong.size > 1 ? dest : folder}`);
+    }
   } catch (e) { toast(`Export failed: ${e.message}`, true); }
   $("#export").textContent = "Export kits";
   $("#export").disabled = !S.kept.size;
@@ -1768,13 +1800,32 @@ $("#midiVel").onclick = () => { M.vel = !M.vel; localStorage.setItem("chop.midi.
   } catch {}
 })();
 
+// ------------------------------------------------------------------ phone
+
+S.coarse = matchMedia("(pointer: coarse)").matches;   // a touch screen: bigger targets
+function closeLibrary() { document.body.classList.remove("libopen"); }
+$("#libBtn").onclick = () => document.body.classList.toggle("libopen");
+$("#libShade").onclick = closeLibrary;
+
+// on the computer, the ? panel says how to open chop.ai on the phone
+(async () => {
+  try {
+    const p = await (await api("/api/phone")).json();
+    const el = $("#phoneInfo");
+    if (p.remote) return;
+    el.innerHTML = p.on
+      ? `On a phone on the same Wi-Fi, open <b class="addr">${escapeHtml(p.url)}</b> and enter the PIN <b class="addr">${escapeHtml(p.pin)}</b>.`
+      : `Start chop.ai with <code>--phone</code> to use it from a phone on the same Wi-Fi.`;
+  } catch {}
+})();
+
 // ------------------------------------------------------------------ help
 
 function toggleHelp() {
   const d = $("#helpDlg");
   if (d.open) d.close(); else d.showModal();
 }
-$("#helpBtn").onclick = toggleHelp;
+$("#helpBtn").onclick = $("#helpBtn2").onclick = toggleHelp;
 $("#helpDlg").onclick = (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); };   // click outside
 
 // ------------------------------------------------------------------ keyboard

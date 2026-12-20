@@ -1,7 +1,8 @@
 """chop-ui: a local web app for digging through songs, editing chops and exporting MPC kits.
 
-Runs on this computer only (127.0.0.1). Songs live in the library folder; analysis runs one
-song at a time in the background; kits are written to ~/Music/chops or a mounted drive.
+Runs on this computer only (127.0.0.1), or with --phone on the home network too, behind a PIN,
+so a phone can use it. Songs live in the library folder; analysis runs one song at a time in the
+background; kits are written to ~/Music/chops or a mounted drive, or downloaded to the phone as a zip.
 """
 
 from __future__ import annotations
@@ -11,9 +12,14 @@ import base64
 import binascii
 import glob
 import io
+import json
 import os
 import queue
+import re
+import secrets
 import shutil
+import socket
+import tempfile
 import threading
 import time
 import webbrowser
@@ -23,7 +29,9 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi import Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from starlette.background import BackgroundTask
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -330,6 +338,7 @@ def song(name: str, top: int = 6):
         "duration": t.mix.shape[1] / SR,
         "key": t.key,
         "tempo": round(60 / float(np.median(np.diff(t.beats))), 1),
+        "loop_bars": t.loop_bars,
         "beats": [round(float(b), 4) for b in t.beats],
         "downbeats": [int(i) for i in t.downbeat_idx],
         "bars": bar_map(t),
@@ -337,7 +346,7 @@ def song(name: str, top: int = 6):
         "picks": [{
             "name": f"{TAG[p.kind]}{p.rank}", "kind": p.kind, "start": p.start, "end": p.end, "bars": p.bars,
             "source": source_of(p), "score": round(p.score, 2), "alone": round(p.exposure, 2),
-            "chops": auto_chops(p.kind, p.n_beats),
+            "chops": auto_chops(p.kind, p.n_beats), "repeats": p.repeats,
         } for p in picks],
         "sources": SOURCES,
     }
@@ -364,6 +373,7 @@ class ExportIn(BaseModel):
     song: str
     dest: str
     samples: list[SampleIn]
+    bundle: str | None = None   # dest "download": the kits of one export, zipped for the phone after
 
 
 def _home_label(p: Path) -> str:
@@ -405,8 +415,11 @@ def _destinations() -> list[dict]:
 
 
 @app.get("/api/destinations")
-def destinations():
-    return _destinations()
+def destinations(request: Request):
+    here = _destinations()
+    if not _local(request):   # on the phone: the kits come to it as a zip
+        here.insert(0, {"label": "This phone (zip)", "path": DOWNLOAD})
+    return here
 
 
 def _printed(s: SampleIn, loop: np.ndarray) -> np.ndarray:
@@ -426,11 +439,14 @@ def _printed(s: SampleIn, loop: np.ndarray) -> np.ndarray:
 
 @app.post("/api/export")
 def export_kits(req: ExportIn):
-    allowed = {d["path"] for d in _destinations()}
-    if req.dest not in allowed:
+    if req.dest == DOWNLOAD:
+        root = _bundle_dir(req.bundle)
+    elif req.dest in {d["path"] for d in _destinations()}:
+        root = Path(req.dest)
+    else:
         raise HTTPException(400, "unknown destination")
     t = _track(req.song)
-    d = song_dir(Path(req.dest), t, fresh=False)
+    d = song_dir(root, t, fresh=False)
     short = slug(t.path.stem)
     written = []
     for s in req.samples:
@@ -464,6 +480,122 @@ def export_kits(req: ExportIn):
         write_sample(folder, f"{short}-{s.name}", loop, {len(regions): regions}, s.tune)
         written.append(str(folder))
     return {"folder": str(d), "written": written}
+
+
+# ------------------------------------------------------------------ the phone
+# With --phone the app listens on the home network as well. This computer gets in as before;
+# anything else has to give the PIN once, then carries a cookie. The PIN and the cookie's token
+# are kept, so the phone stays signed in when chop.ai restarts.
+
+DOWNLOAD = "download"
+PHONE_FILE = Path.home() / ".config" / "chop" / "phone.json"
+OPEN_PATHS = {"/pin.html", "/api/pin", "/style.css"}
+
+
+class Phone:
+    on = False
+    pin = ""
+    token = ""
+    url = ""
+    fails = 0
+    locked_until = 0.0
+
+
+phone = Phone()
+
+
+def _local(request: Request) -> bool:
+    host = request.client.host if request.client else ""
+    return host in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "testclient")
+
+
+def _same(a: str, b: str) -> bool:
+    return bool(b) and secrets.compare_digest(a.encode(), b.encode())
+
+
+def _lan_ip() -> str:
+    """This computer's address on the home network. Connecting a UDP socket sends nothing; it
+    only makes the system pick the interface it would use."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.255.255.255", 1))
+            return s.getsockname()[0]
+        except OSError:
+            return socket.gethostbyname(socket.gethostname())
+
+
+def phone_setup(port: int) -> None:
+    try:
+        saved = json.loads(PHONE_FILE.read_text())
+    except (OSError, ValueError):
+        saved = {}
+    phone.pin = saved.get("pin") or f"{secrets.randbelow(10 ** 6):06d}"
+    phone.token = saved.get("token") or secrets.token_urlsafe(32)
+    if saved.get("pin") != phone.pin or saved.get("token") != phone.token:
+        PHONE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PHONE_FILE.write_text(json.dumps({"pin": phone.pin, "token": phone.token}))
+        try:
+            PHONE_FILE.chmod(0o600)
+        except OSError:
+            pass
+    phone.url = f"http://{_lan_ip()}:{port}/"
+    phone.on = True
+
+
+class PinIn(BaseModel):
+    pin: str
+
+
+@app.post("/api/pin")
+def check_pin(req: PinIn):
+    now = time.time()
+    if not phone.on:
+        raise HTTPException(404, "phone access is off")
+    if now < phone.locked_until:
+        raise HTTPException(429, f"too many tries: wait {int(phone.locked_until - now) + 1} s")
+    if not _same(req.pin.strip(), phone.pin):
+        phone.fails += 1
+        if phone.fails >= 5:
+            phone.fails, phone.locked_until = 0, now + 60
+        raise HTTPException(401, "wrong PIN")
+    phone.fails = 0
+    r = JSONResponse({"ok": True})
+    r.set_cookie("chop_phone", phone.token, max_age=365 * 86400, httponly=True, samesite="lax")
+    return r
+
+
+@app.get("/api/phone")
+def phone_status(request: Request):
+    """For the page: is phone access on, and (on this computer only) where and with what PIN."""
+    if not _local(request):
+        return {"on": phone.on, "remote": True}
+    return {"on": phone.on, "remote": False, "url": phone.url, "pin": phone.pin}
+
+
+def _bundle_dir(bundle: str | None, create: bool = True) -> Path:
+    if not bundle or not re.fullmatch(r"[0-9a-f]{16,64}", bundle):
+        raise HTTPException(400, "bad download id")
+    root = Path(tempfile.gettempdir()) / "chop-downloads"
+    if root.is_dir():   # leftovers of downloads that never finished
+        for old in root.iterdir():
+            if time.time() - old.stat().st_mtime > 3600:
+                shutil.rmtree(old, ignore_errors=True)
+    d = root / bundle
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+@app.get("/api/download/{bundle}")
+def download(bundle: str):
+    d = _bundle_dir(bundle, create=False)
+    if not d.is_dir() or not any(d.iterdir()):
+        raise HTTPException(404, "nothing to download")
+    z = shutil.make_archive(str(d), "zip", root_dir=d)
+    shutil.rmtree(d, ignore_errors=True)
+    name = time.strftime("chop kits %Y-%m-%d %H%M.zip")
+    return FileResponse(z, media_type="application/zip", filename=name,
+                        background=BackgroundTask(lambda: os.remove(z)))
 
 
 # ------------------------------------------------------------------ updates (the Windows app)
@@ -503,6 +635,20 @@ async def no_stale_pages(request, call_next):
     return response
 
 
+@app.middleware("http")
+async def phone_gate(request, call_next):
+    """This computer always gets in. Anything else needs phone access on and the PIN's cookie."""
+    path = request.url.path
+    if _local(request) or (phone.on and (path in OPEN_PATHS or
+                                         _same(request.cookies.get("chop_phone", ""), phone.token))):
+        return await call_next(request)
+    if not phone.on:
+        return Response("not allowed", status_code=403)
+    if path.startswith("/api/"):
+        return JSONResponse({"detail": "enter the PIN"}, status_code=401)
+    return RedirectResponse("/pin.html")
+
+
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
 
 
@@ -513,6 +659,8 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
     ap.add_argument("--no-update-check", action="store_true", help="don't look for a newer chop.ai (Windows app)")
+    ap.add_argument("--phone", action="store_true", default=os.environ.get("CHOP_PHONE") == "1",
+                    help="let a phone on the home network use it too, with a PIN")
     ap.add_argument("--after-update", type=int, help=argparse.SUPPRESS)   # pid of the app this one replaces
     args = ap.parse_args()
     if args.no_update_check:
@@ -522,8 +670,6 @@ def main() -> None:
     cfg.library, cfg.out = args.library.expanduser(), args.out.expanduser()
     os.environ.setdefault("HF_HUB_VERBOSITY", "error")
     os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
-
-    import socket
 
     import uvicorn
 
@@ -540,7 +686,10 @@ def main() -> None:
     updater.start()
     version = f" {updater.current()}" if updater.current() else ""
     print(f"chop.ai{version} on {url}  (library: {cfg.library})")
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    if args.phone:
+        phone_setup(args.port)
+        print(f"on your phone: {phone.url}  PIN {phone.pin}  (same Wi-Fi)")
+    uvicorn.run(app, host="0.0.0.0" if args.phone else "127.0.0.1", port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

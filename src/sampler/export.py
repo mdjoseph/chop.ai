@@ -119,6 +119,13 @@ def loop_edges(t: Track, start: int, end: int, source: str, zero: bool = False) 
             a = int(chopper.snap_to_zero(mono, np.array([a]))[0])
         if not whole_b:
             b = int(chopper.snap_to_zero(mono, np.array([b]))[0])
+    # a song that's one loop: a whole number of times round is exactly that long, to the frame,
+    # so it plays round seamlessly (the end is the same moment of the loop as the start)
+    if t.loop_bars and (end - start) % (4 * t.loop_bars) == 0:
+        # from the grid's steady beat: its first and last beats are clamped to the file's ends
+        length = int(round((end - start) * float(np.median(np.diff(t.beats))) * SR))
+        if a + length <= len(mono):
+            b = a + length
     return a, b
 
 

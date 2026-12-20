@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>chop.ai</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="pinpage">
+  <form id="f" class="pinbox">
+    <div class="brand"><span class="logo">chop<span>.ai</span></span></div>
+    <p>Enter the PIN shown on the computer running chop.ai (in its <b>?</b> panel).</p>
+    <input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" autofocus>
+    <button class="primary">Open</button>
+    <p id="err" class="err"></p>
+  </form>
+  <script>
+    document.getElementById("f").onsubmit = async (e) => {
+      e.preventDefault();
+      const err = document.getElementById("err");
+      err.textContent = "";
+      try {
+        const r = await fetch("/api/pin", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin: document.getElementById("pin").value }) });
+        if (r.ok) return location.replace("/");
+        err.textContent = (await r.json()).detail || "That didn't work";
+      } catch { err.textContent = "Can't reach chop.ai. Is the computer on, on the same Wi-Fi?"; }
+    };
+  </script>
+</body>
+</html>

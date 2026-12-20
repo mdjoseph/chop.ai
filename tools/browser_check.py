@@ -56,7 +56,11 @@ async def main(url: str, out: str, steps: list[str]) -> None:
 
             await call("Runtime.enable")
             await call("Page.enable")
-            await call("Emulation.setDeviceMetricsOverride", width=1500, height=1050, deviceScaleFactor=1, mobile=False)
+            if os.environ.get("CHOP_SHOT_PHONE"):   # a phone-sized touch screen
+                await call("Emulation.setDeviceMetricsOverride", width=412, height=915, deviceScaleFactor=2, mobile=True)
+                await call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+            else:
+                await call("Emulation.setDeviceMetricsOverride", width=1500, height=1050, deviceScaleFactor=1, mobile=False)
             await call("Page.navigate", url=url)
             await asyncio.sleep(6)
             for step in steps:

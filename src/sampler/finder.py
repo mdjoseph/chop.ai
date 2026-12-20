@@ -14,7 +14,7 @@ import heapq
 
 import numpy as np
 
-from .analysis import Track
+from .analysis import LOOP_BED, Track
 
 KINDS = ["break", "melody", "bass", "vocals"]
 GROUP_FOR = {"break": "drums", "melody": "melody", "bass": "bass", "vocals": "vocals"}
@@ -72,6 +72,7 @@ class Pick:
     presence: float     # how loud the part is compared to its loudest parts, 0..1
     rank: int = 0
     fresh: bool = False  # the first pick from its stretch (a section nothing else came from)
+    repeats: int = 0     # the song's own loop (see song_loop): how many times the song plays it
 
     @property
     def n_beats(self) -> int:
@@ -250,6 +251,7 @@ def find(t: Track, kinds: list[str], max_bars: int, top: int, force_source: str 
     spans = _bar_spans(t)
     feats = {g: _zscore(t.features[g]) for g in sc.groups}
     lengths = [L for L in LENGTHS if min_bars <= L <= max_bars] or [max_bars]
+    loop_first = loop_first_bar(t, spans)   # a song that's one loop: loops start where it does
 
     picks: list[Pick] = []
     for kind in kinds:
@@ -283,7 +285,14 @@ def find(t: Track, kinds: list[str], max_bars: int, top: int, force_source: str 
                     if s - n >= 0:
                         sims.append(_cos(here, feats[g][s - n:s].ravel()))
                     repeat = float(np.clip(max(sims), 0, 1)) if sims else 0.3
-                    aligned = off % L == 0  # phrases start where the stretch starts, in 2s/4s/8s
+                    if loop_first is not None:
+                        # one loop over and over: a loop that starts anywhere else in it is the
+                        # same loop turned round, not another one
+                        if (run[off] - loop_first) % min(L, t.loop_bars):
+                            continue
+                        aligned = True
+                    else:
+                        aligned = off % L == 0  # phrases start where the stretch starts, in 2s/4s/8s
                     score = quality * (0.7 + 0.3 * repeat) * _length_fit(kind, L) * (1.0 if aligned else 0.9)
                     if INTRO_BOOST:
                         score *= 1 + INTRO_BOOST * np.exp(-t.beats[s] / (INTRO_WIDTH * t.beats[-1]))
@@ -325,7 +334,88 @@ def find(t: Track, kinds: list[str], max_bars: int, top: int, force_source: str 
         picks.extend(chosen)
     if t.loop_file:
         picks = _whole_loop(t, sc, picks, kinds)
+    else:
+        loop = song_loop(t, spans, feats)
+        if loop:
+            picks = _with_song_loop(t, sc, picks, kinds, *loop)
     return picks
+
+
+# A song that's one loop played over and over (a beat tape track, a library loop record; found
+# by analysis.song_loop_grid): the loop is offered first, at its own length, from the start of
+# the loop, the cleanest time round.
+LOOP_CLEAN = 0.1      # the earliest time round within this much of the cleanest is the one
+                      # (a voice over a time round costs it its share of the sound)
+
+
+def _kind_of(sc: _Scorer, s: int, e: int) -> str:
+    """What a loop mostly is: drums a break, a bass line bass, a voice vocals, else melody."""
+    share = {k: sc.exposure(GROUP_FOR[k], s, e) for k in ("break", "bass", "vocals")}
+    kind = max(share, key=share.get)
+    return kind if share[kind] >= 0.6 else "melody"
+
+
+def song_loop(t: Track, spans: list[tuple[int, int]], feats: dict[str, np.ndarray]):
+    """(the bars where each whole time round starts, the loop's bars, how alike each bar is to
+    the loop), when the analysis found the song is one loop; else None."""
+    L = t.loop_bars
+    first = loop_first_bar(t, spans)
+    if first is None:
+        return None
+    rows = []
+    for s, e in spans:
+        idx = np.clip(np.arange(s, s + 4), s, e - 1)
+        rows.append(np.concatenate([feats[g][idx].ravel() for g in LOOP_BED]))
+    B = np.array(rows)
+    B = B - B.mean(0)
+    B /= np.linalg.norm(B, axis=1, keepdims=True) + 1e-9
+    rounds = list(range(first % L, len(spans) - L + 1, L))
+    # the loop's bars: the middle of every time round, so a fill or a voice over it doesn't count
+    loop = np.stack([np.median(B[[k + j for k in rounds]], axis=0) for j in range(L)])
+    loop /= np.linalg.norm(loop, axis=1, keepdims=True) + 1e-9
+    match = np.array([B[i] @ loop[(i - first) % L] for i in range(len(spans))])
+    starts = [k for k in rounds if k >= first]
+    return (starts, L, match) if starts else None
+
+
+def loop_first_bar(t: Track, spans: list[tuple[int, int]]) -> int | None:
+    """The bar where a song that's one loop plays it the first time round, or None."""
+    if not t.loop_bars:
+        return None
+    return next((i for i, (s, _) in enumerate(spans) if s >= t.loop_start), None)
+
+
+def _with_song_loop(t: Track, sc: _Scorer, picks: list[Pick], kinds: list[str],
+                    starts: list[int], L: int, match: np.ndarray) -> list[Pick]:
+    """The song's loop first in its lane: the time round that's most like the loop and has the
+    least voice over it. The other picks stay (a slightly different time round can be wanted)."""
+    spans = _bar_spans(t)
+
+    def clean(k: int) -> float:
+        s, e = spans[k][0], spans[k + L - 1][1]
+        return float(match[k:k + L].mean()) - sc.exposure("vocals", s, e)
+
+    best = max(clean(k) for k in starts)
+    k = next(k for k in starts if clean(k) >= best - LOOP_CLEAN)
+    s, e = spans[k][0], spans[k + L - 1][1]
+    kind = _kind_of(sc, s, e)
+    if kind not in kinds:
+        return picks
+    # a piece of the loop off the record, from inside the same time round, is the loop cut short
+    same = [p for p in picks if p.kind == kind and not (p.source == "mix" and s <= p.start and p.end <= e)]
+    loop = Pick(kind, s, e, L, "mix", max([p.score for p in same] + [1.0]), sc.exposure(GROUP_FOR[kind], s, e),
+                1.0, 1.0, rank=1, fresh=True, repeats=len(starts))
+    for i, p in enumerate(same):
+        p.rank = i + 2
+    out, placed = [], False
+    for p in picks:
+        if p.kind == kind:
+            if not placed:
+                out += [loop] + same
+                placed = True
+        else:
+            out.append(p)
+    return out if placed else out + [loop]
 
 
 def _whole_loop(t: Track, sc: _Scorer, picks: list[Pick], kinds: list[str]) -> list[Pick]:
@@ -333,10 +423,7 @@ def _whole_loop(t: Track, sc: _Scorer, picks: list[Pick], kinds: list[str]) -> l
     breaks, a bass line: bass, a voice: vocals, otherwise melody). Loops off the record in the
     same file are the same audio, so they go; loops from a stem stay (the bass of a loop, say)."""
     n = t.n_intervals
-    share = {k: sc.exposure(GROUP_FOR[k], 0, n) for k in ("break", "bass", "vocals")}
-    kind = max(share, key=share.get)
-    if share[kind] < 0.6:
-        kind = "melody"
+    kind = _kind_of(sc, 0, n)
     if kind not in kinds:
         return picks
     whole = Pick(kind, 0, n, max(1, len(t.downbeat_idx) - 1), "mix",

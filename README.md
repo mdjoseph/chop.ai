@@ -152,9 +152,10 @@ Separation is seeded, so a song always gives the same stems and picks.
 chop-ui                                           # opens http://127.0.0.1:8765 in the browser
 chop-ui --library ~/Music/digs --out ~/Music/chops
 chop-ui --port 8800 --no-browser
+chop-ui --phone                                   # a phone on the same Wi-Fi can use it too
 ```
 
-Runs on this computer only. The left side is the library (`~/Music/sample-test` by default):
+Runs on this computer only, unless started with `--phone`. The left side is the library (`~/Music/sample-test` by default):
 drop songs onto it and press Analyse (about 3 minutes a song, one at a time in the background).
 Songs are kept in one folder per day they were added (`2026-12-05/`), shown as dated folders
 you can open and close, newest first. A song copied straight into the library folder gets filed
@@ -192,9 +193,19 @@ the file and its analysis (exported kits stay).
 - **Loop files**: a file of up to 30 seconds that's a whole number of bars (a loop from a pack,
   a 2- or 4-bar bounce) is taken as one loop: the whole file, start to end to the frame, is
   the sample, chopped as usual, plus anything worth taking from its stems.
+- **Loop songs**: a whole song that's one loop played over and over (a beat tape track, a
+  library loop record, a rap over a loop) is heard as that loop: its length is measured from
+  the sound to a fraction of a millisecond and the song gets an exact grid at the loop's own
+  tempo. The loop comes first, at its own length (an 8-bar loop isn't cut into 4s), from where
+  it starts after any intro, the first time round with no voice over it, and exactly a whole
+  number of times round long so it plays round seamlessly. The song's line says "one 4-bar
+  loop, 8 times round". Other times round that differ (a voice over it, a fill) are still offered.
 - **Pads**: laid out like the MPC, A01 bottom left. Keys as in the MPC software: Z X C V,
   A S D F, Q W E R, 1 2 3 4. Space plays the loop, Esc stops, P plays the song; **?** (or the
   ? by the logo) shows every key and how the overview and editor work.
+- **Tour**: the first time chop.ai opens it offers a guided tour, a spotlight on each part of
+  the page in turn with a note on what it does (→ ← to step, Esc to end). The page keeps
+  working under it, so you can try each part as you go. Take it again from the **?** panel.
 - **MIDI pads**: **connect** under the tempo box plays the pads from a pad controller (Chrome
   or Edge; the browser asks once). Notes 36–51 are A01–A16 and 52 is the whole loop, which is
   what most pad controllers send on bank A; **MPC classic** is the MPC's note map; **learn**
@@ -206,6 +217,23 @@ the file and its analysis (exported kits stay).
   Nothing is written to a drive unless you pick it and press Export. The tray is saved in the
   browser, so it survives reloads and restarts; exporting a sample again replaces its old folder.
 - The page reopens the last song you had open.
+
+### On your phone
+
+Start chop.ai with `--phone` (or `CHOP_PHONE=1`) and a phone on the same Wi-Fi can use it: the
+computer still does the analysis, the phone plays and edits. The address and a 6-digit PIN are
+printed when it starts and shown in the **?** panel. Open the address in Chrome on the phone and
+enter the PIN once; the phone stays signed in, also after chop.ai restarts. Five wrong PINs lock
+it for a minute. The computer itself never needs the PIN.
+
+On a phone the page stacks into one column: **☰ Songs** opens the library, the pads come right
+under the loop, and everything that's dragged with a mouse (cut lines, knobs, effect modules,
+lanes) works with a finger. Swipe up and down to scroll. Export kits offers **This phone (zip)**:
+all kept samples come down as one zip, ready to copy to the MPC's card or USB drive. A USB-C pad
+controller plugged into the phone works with **connect** as on the computer.
+
+Away from home, a private network such as Tailscale on the computer and the phone reaches it the
+same way. Don't forward the port on your router: the PIN keeps out the neighbours, not the internet.
 
 ## Dev
 

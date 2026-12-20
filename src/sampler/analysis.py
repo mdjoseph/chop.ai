@@ -47,6 +47,8 @@ class Track:
     onsets_per_beat: dict[str, np.ndarray] = field(default_factory=dict)
     key: str = "?"
     loop_file: bool = False              # the whole file is one loop (see loop_grid)
+    loop_bars: int = 0                   # the whole song is one loop this many bars long, played
+    loop_start: int = 0                  # over and over, first from this beat (see song_loop_grid)
 
     @property
     def n_intervals(self) -> int:
@@ -299,6 +301,110 @@ def loop_grid(mix: np.ndarray, beats: np.ndarray, cdir: Path) -> np.ndarray | No
     return np.linspace(0.0, dur, 4 * best[1] + 1)
 
 
+LOOP_BED = ("drums", "bass", "melody")   # what a loop is made of; a voice rides over it
+LOOP_SONG_MAX = 8        # bars
+LOOP_SONG_REPEATS = 3    # it has to come round at least this many times
+LOOP_SONG_SAME = 0.80    # the sound one loop later this alike (0..1, frame by frame)...
+LOOP_SONG_COVER = 0.70   # ...over this share of the song, and the song is one loop
+LOOP_HOP = 256
+
+
+def _bed_frames(stems: dict) -> np.ndarray:
+    """What the music under any voice does, frame by frame (~12 ms): its notes (chroma) and
+    its hits in three bands, each normalised, as unit vectors (d, T)."""
+    y = soxr.resample(sum(stems[g] for g in LOOP_BED).mean(0), SR, ASR).astype(np.float32)
+    chroma = librosa.feature.chroma_stft(y=y, sr=ASR, hop_length=LOOP_HOP, tuning=0.0)
+    hits = librosa.onset.onset_strength_multi(y=y, sr=ASR, hop_length=LOOP_HOP, channels=[0, 8, 40, 128])
+    n = min(chroma.shape[1], hits.shape[1])
+    X = np.vstack([chroma[:, :n], 2.0 * np.log1p(hits[:, :n])])
+    X = (X - X.mean(1, keepdims=True)) / (X.std(1, keepdims=True) + 1e-9)
+    return X / (np.linalg.norm(X, axis=0, keepdims=True) + 1e-9)
+
+
+def song_loop_grid(stems: dict, beats: np.ndarray, db_idx: np.ndarray, dur: float):
+    """A song that's one loop played over and over (a beat tape track, a library loop record):
+    (an exact beat grid, its bar lines, the loop's length in bars), else None.
+    The loop is heard straight from the sound: the music under any voice sounds the same one
+    loop later through most of the song. Its period is measured to the millisecond, and the grid
+    is laid at the loop's own steady tempo, so every bar lines up with the loop and the loop
+    plays round seamlessly. A band that drifts, or a song of different sections, fails."""
+    if len(beats) < 9:
+        return None
+    U = _bed_frames(stems)
+    T = U.shape[1]
+    fps = ASR / LOOP_HOP
+    bar_f = 4 * float(np.median(np.diff(beats))) * fps
+
+    def sim(lag: int) -> float:
+        return float(np.mean(np.sum(U[:, :-lag] * U[:, lag:], 0)))
+
+    found = []
+    for L in range(1, LOOP_SONG_MAX + 1):
+        if T < LOOP_SONG_REPEATS * L * bar_f:
+            break
+        lags = np.arange(int(L * bar_f * 0.94), int(L * bar_f * 1.06) + 2)
+        c = np.array([sim(int(g)) for g in lags])
+        i = int(np.argmax(c))
+        found.append((L, c[i], lags, c, i))
+    if not found:
+        return None
+    best = max(f[1] for f in found)
+    if best < LOOP_SONG_SAME:
+        return None
+    # the shortest that's nearly as good: an 8-bar loop that's a 4-bar one twice is the 4. (Not
+    # closer: a loop that isn't a whole number of frames long loses a little at one length.)
+    L, _, lags, c, i = next(f for f in found if f[1] >= best - 0.08)
+
+    def peak(lag0: float) -> float:
+        """The best lag near lag0, to a fraction of a frame (the peak's parabola)."""
+        gs = np.arange(int(lag0) - 3, int(lag0) + 5)
+        cs = np.array([sim(int(g)) for g in gs])
+        j = int(np.argmax(cs))
+        out = float(gs[j])
+        if 0 < j < len(cs) - 1:
+            a, b, d = cs[j - 1], cs[j], cs[j + 1]
+            if a - 2 * b + d < 0:
+                out += 0.5 * (a - d) / (a - 2 * b + d)
+        return out
+
+    # measured once round, then over as many times round as half the song: the error of a
+    # fraction of a frame is shared out over them all
+    lag = peak(float(lags[i]))
+    m = max(1, int(T / lag) // 2)
+    if m > 1:
+        lag = peak(m * lag) / m
+    # how much of the song is the loop: frames like the same moment one loop before or after
+    g = int(round(lag))
+    fwd = np.sum(U[:, :-g] * U[:, g:], 0)
+    s = np.full(T, -1.0)
+    s[:-g] = fwd
+    s[g:] = np.maximum(s[g:], fwd)
+    k = max(1, int(bar_f))
+    smooth = np.convolve(s, np.ones(k) / k, mode="same")
+    there = smooth >= LOOP_SONG_SAME - 0.1
+    if there.mean() < LOOP_SONG_COVER:
+        return None
+
+    period = lag / fps
+    beat = period / (4 * L)
+    # the grid's phase from every beat the model heard (their circular mean), its first bar
+    # line on the model's bar line nearest where the loop first plays
+    ang = np.angle(np.mean(np.exp(2j * np.pi * beats / beat)))
+    phase = (ang / (2 * np.pi)) % 1.0 * beat
+    first = int(np.argmax(there)) / fps
+    downs = beats[np.asarray(db_idx)]
+    d0 = float(downs[np.argmin(np.abs(downs - first))]) if abs(downs - first).min() < 2 * beat else first
+    n0 = int(round((d0 - phase) / beat))
+    # beats a little past either end of the file are the file's ends (the model hears a hit a
+    # few ms after the loop starts, so the last bar of a song that ends on its loop runs over)
+    n_lo = int(np.ceil((-0.1 * beat - phase) / beat))
+    n_hi = int(np.floor((dur + 0.1 * beat - phase) / beat))
+    ns = np.arange(n_lo, n_hi + 1)
+    grid = np.clip(phase + ns * beat, 0.0, dur)
+    bar_lines = np.flatnonzero((ns - n0) % 4 == 0)
+    return grid, bar_lines, L, int(n0 - n_lo)
+
+
 # ---------------------------------------------------------------- per-beat measurements
 
 def _beat_samples(beats: np.ndarray, sr: int, n: int) -> np.ndarray:
@@ -361,6 +467,7 @@ def analyze(path: Path, cache_root: Path, progress=None) -> Track:
     stems = {g: sum(raw[s] for s in parts) for g, parts in GROUPS.items()}
 
     grid = loop_grid(mix, beats, cache_root / _file_hash(path))
+    loop_bars = loop_start = 0
     if grid is not None:
         beats, db_idx = grid, np.arange(0, len(grid), 4)   # exact already: no refining
     elif len(beats) < 9:
@@ -368,7 +475,12 @@ def analyze(path: Path, cache_root: Path, progress=None) -> Track:
     else:
         beats, db_idx = fix_bars(beats, downbeats, stems["drums"])
         beats = refine_beats(beats, mix)
-    t = Track(path=path, mix=mix, stems=stems, beats=beats, downbeat_idx=db_idx, loop_file=grid is not None)
+        looped = song_loop_grid(stems, beats, db_idx, mix.shape[1] / SR)
+        if looped:
+            beats, db_idx, loop_bars, loop_start = looped
+            log(f"  one {loop_bars}-bar loop, played over and over")
+    t = Track(path=path, mix=mix, stems=stems, beats=beats, downbeat_idx=db_idx, loop_file=grid is not None,
+              loop_bars=loop_bars, loop_start=loop_start)
 
     log("  measuring each beat...")
     n_ana = None

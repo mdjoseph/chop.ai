@@ -10,9 +10,14 @@ const TOUR = [
       while it runs, so try things as you go.`,
     hint: matchMedia("(pointer: coarse)").matches ? "" : `<kbd>→</kbd> next · <kbd>←</kbd> back · <kbd>Esc</kbd> end` },
   { lib: true, sel: "#drop", title: "Add songs",
-    body: `Drop songs here, or click to pick them. <b>● Record in</b> records from a turntable or any input on this computer. Each one is analysed once, about 3 minutes:
+    body: `Drop songs here, or click to pick them. Each one is analysed once, about 3 minutes:
       it's split into drums, bass, melody and vocals, its beats and bars are found, and the best loops are picked out.
       After that it opens instantly.` },
+  { lib: true, sel: "#recBtn", title: "Record in",
+    body: `Sampling from a turntable? Plug it into the computer (through a phono preamp, a mixer or an audio interface)
+      and record straight in. Set the level so the CLIP light stays dark, press <b>●</b>, drop the needle, press it again
+      to stop. The silence around the record is trimmed, then it's added to the library and analysed like any song.`,
+    hint: `In the recorder, <kbd>Space</kbd> starts and stops it. It works on the computer itself, not from a phone.` },
   { lib: true, sel: ["#songs", "#libpath"], title: "Your library",
     body: `Songs are grouped by the day you added them; click a day to fold it. Click a song to open it,
       or <b>Analyse</b> if it's new. Hover a song and click <b>×</b> to delete it with its analysis.
@@ -74,15 +79,37 @@ const TOUR = [
     body: `Everything you keep collects here, from any song. Click one to open it again, <b>×</b> to drop it.` },
   { sel: ["#viewSeg", "#viewSeg2"], title: "Sequence",
     body: `<b>Sequence</b> turns the kept samples into a sketchpad, like an SP-303: record each kit's pads into
-      patterns, play them layered together, and lay them out bar by bar into a song you can bounce to a WAV.
-      <b>Chop</b> brings you back here.` },
+      patterns, play them layered together, and lay them out bar by bar into a song. <b>Chop</b> brings you back here.` },
+  { seq: true, sel: ".seqbar", title: "Play and record",
+    body: `▶ plays every kit's current pattern together, round and round, so you can layer them.
+      <b>●</b> records into the kit below: one bar of clicks, then play its pads and the pattern keeps looping while you add more.
+      Hits snap to <b>Quantize</b> (off keeps them where you played them); <b>Swing</b> pushes the off-beat 16ths later.`,
+    hint: `<kbd>Space</kbd> plays · <kbd>R</kbd> records · <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes` },
+  { seq: true, sel: ".seqpat .seqhead", title: "The kit's patterns",
+    body: `Each kept sample is a kit with its own patterns, A to H. <b>+</b> adds one, <b>copy</b> makes a variation of this one.
+      <b>Bars</b> sets its length (longer repeats what's there), <b>Level</b> the kit's volume.` },
+  { seq: true, sel: ["#sqGridWrap", "#sqPads"], title: "Steps and pads",
+    body: `Every hit in the pattern, a row per pad. Click a step to add a hit, click it again to take it out;
+      click a pad's name to hear it. Play the pads from the keys, the screen or a MIDI controller: while <b>●</b> is on they're recorded.`,
+    hint: `<kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd><kbd>V</kbd> · <kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd> ·
+      <kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd> · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd>` },
+  { seq: true, sel: ".seqsong", title: "The song",
+    body: `A row per kit, a column per bar. Click a bar on a kit's row to put its current pattern there, click a block
+      to take it out; click the bar numbers to set where it plays from. <b>M</b> and <b>S</b> mute and solo a kit.
+      <b>Bounce WAV</b> renders the song; <b>MIDI</b> saves it for the MPC, a track per kit.`,
+    hint: `<kbd>P</kbd> plays the song.` },
   { sel: [".projbpm", "#dest", "#export"], title: "Export kits",
-    body: `<b>Project</b> is the tempo samples set to stretch or speed follow. Pick where the kits go, then
-      <b>Export kits</b>: each sample gets a folder with its loop WAV and a drum program per chop count,
-      chops on A01 onwards and the whole loop on the next bank. Load the folder on the MPC.` },
+    body: `<b>Project</b> is the tempo samples set to stretch or speed follow, and the sequencer's tempo. Pick where the kits go, then
+      <b>Export kits</b>: each sample gets a folder with its loop WAV and a drum program, chops on A01 onwards and
+      the whole loop on the next bank, plus its sequencer patterns as MIDI files on the same pads. Load the folder on the MPC.` },
   { sel: ["#helpBtn", "#helpBtn2"], title: "That's it",
     body: `The <b>?</b> button lists every key, and you can take this tour again from there.` },
 ];
+
+const NO_KITS = {
+  seq: true, title: "Sequencing",
+  body: `This is where the kits' patterns and the song go. Nothing is kept yet: keep a sample or two
+    (<b>K</b>), then take the tour again from <b>?</b> to see the sequencer.` };
 
 const NO_SONG = {
   title: "The song and the sample",
@@ -97,6 +124,7 @@ function tourSteps() {
   for (const st of TOUR) {
     if (st.when && !st.when()) continue;
     if (st.need && !haveSong) { if (!out.includes(NO_SONG)) out.push(NO_SONG); continue; }
+    if (st.seq && !S.kept.size) { if (!out.includes(NO_KITS)) out.push(NO_KITS); continue; }
     out.push(st);
   }
   return out;
@@ -133,6 +161,8 @@ async function showStep(i) {
   T.i = i;
   // on a phone the library is a drawer: open it for the library's stops, shut it for the rest
   if (matchMedia("(max-width: 760px)").matches) document.body.classList.toggle("libopen", !!st.lib);
+  // the sequencer's stops show the sequencer; the song's and sample's stops the chop view
+  if (st.seq) setMode("seq"); else if (st.need) setMode("chop");
   if (st.need && !S.sample) {
     // the song steps need a sample open: open the song from last time, or the first one ready
     T.busy = true;

@@ -218,6 +218,28 @@ the file and its analysis (exported kits stay).
   browser, so it survives reloads and restarts; exporting a sample again replaces its old folder.
 - The page reopens the last song you had open.
 
+### Sequence
+
+**Sequence** (bottom left, or top right on a phone) turns the kept samples into a sketchpad, like
+an SP-303's pattern sequencer, to hear what the chops could become before you take them to the MPC.
+
+- **Kits and patterns**: each kept sample is a kit with its own patterns, A to H, of 1, 2, 4 or 8
+  bars. The kit plays as kept: its chops, tune, tempo and effects, one hit at a time (a new hit
+  cuts off the last, like the pads).
+- **Record** (R, or ●): one bar of clicks, then play the pads from the keys, the screen or a MIDI
+  controller. The pattern loops while you add more. Hits snap to **Quantize** (off keeps them
+  where you played them); **Swing** moves the off-beat 16ths later (50% straight, 66% a triplet feel).
+- **Step grid**: click a step to add a hit, click it again to take it out; click a pad's name to hear it.
+  **copy** makes a new pattern from this one for a variation; a longer length repeats what's there.
+- **Loop** (Space) plays every kit's current pattern together, so you can layer them while you record.
+  **M** and **S** mute and solo a kit; **Level** sets its volume.
+- **Song**: click a bar on a kit's row to put its current pattern there, click a block to take it
+  out, click the bar numbers to set where it plays from. **P** plays it; **Bounce WAV** renders the
+  whole song to a 24-bit WAV.
+- **Tempo** is the project tempo: kits set to stretch or speed follow it. A kit at another tempo
+  still plays its chops, and the sequencer says so.
+- Ctrl+Z undoes. Everything is saved in the browser.
+
 ### On your phone
 
 Start chop.ai with `--phone` (or `CHOP_PHONE=1`) and a phone on the same Wi-Fi can use it: the

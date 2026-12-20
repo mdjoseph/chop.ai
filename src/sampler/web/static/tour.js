@@ -72,6 +72,10 @@ const TOUR = [
 
   { sel: "#kept", title: "Kept samples",
     body: `Everything you keep collects here, from any song. Click one to open it again, <b>×</b> to drop it.` },
+  { sel: ["#viewSeg", "#viewSeg2"], title: "Sequence",
+    body: `<b>Sequence</b> turns the kept samples into a sketchpad, like an SP-303: record each kit's pads into
+      patterns, play them layered together, and lay them out bar by bar into a song you can bounce to a WAV.
+      <b>Chop</b> brings you back here.` },
   { sel: [".projbpm", "#dest", "#export"], title: "Export kits",
     body: `<b>Project</b> is the tempo samples set to stretch or speed follow. Pick where the kits go, then
       <b>Export kits</b>: each sample gets a folder with its loop WAV and a drum program per chop count,
@@ -101,6 +105,7 @@ function tourSteps() {
 function startTour() {
   if ($("#helpDlg").open) $("#helpDlg").close();
   if (T.i >= 0) return;
+  setMode("chop");
   T.steps = tourSteps();
   T.hole = document.createElement("div");
   T.hole.className = "tourhole";

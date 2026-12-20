@@ -28,6 +28,7 @@
       <div class="phonebar">
         <button id="libBtn">☰ Songs</button>
         <span class="logo">chop<span>.ai</span></span>
+        <span id="viewSeg2" class="seg viewseg"><button data-v="chop">Chop</button><button data-v="seq">Sequence</button></span>
         <button id="helpBtn2" class="helpbtn" title="Help">?</button>
       </div>
       <section id="empty" class="empty">
@@ -152,10 +153,60 @@
           </div>
         </div>
       </section>
+
+      <section id="seq" hidden>
+        <div class="seqbar">
+          <button id="sqPlay" class="round big" title="Loop: every kit's current pattern together (Space)">▶</button>
+          <button id="sqRec" class="round rec" title="Record into the current pattern, from a one-bar count-in (R)">●</button>
+          <div class="group"><span class="label">Tempo</span>
+            <input id="sqBpm" type="number" min="30" max="300" step="0.1" title="The project tempo: the sequencer runs at it, and kits set to stretch or speed follow it"><span class="unit">bpm</span></div>
+          <div class="group"><span class="label">Swing</span>
+            <input id="sqSwing" type="number" min="50" max="75" step="1" title="Moves the off-beat 16ths later: 50% straight, 66% a triplet feel"><span class="unit">%</span></div>
+          <div class="group"><span class="label">Quantize</span>
+            <select id="sqQuant" title="What hits snap to as you record, and the step grid's size. Off keeps them where you played them"></select></div>
+          <button id="sqClick" class="toggle" title="Metronome while the loop plays and while recording">click</button>
+          <button id="sqUndo" title="Undo (Ctrl+Z)">undo</button>
+        </div>
+
+        <div id="sqEmpty" class="empty seqempty">
+          <p>Keep some samples first.</p>
+          <p class="sub">Open a sample in <b>Chop</b> and press <kbd>K</kbd>. Each kept sample becomes a kit here, with its own patterns.</p>
+        </div>
+
+        <div class="seqpanel seqsong">
+          <div class="seqhead">
+            <button id="sqPlaySong" class="round" title="Play the song from the marker (P)">▶</button>
+            <span class="label">Song</span>
+            <span class="fxnote">Click a bar on a kit's row to put its current pattern there, click a block to take it out. Click the numbers to set where it plays from.</span>
+            <span class="seg"><button id="sqBarsLess" title="4 bars shorter">−</button><span id="sqBars" class="num segnum">16</span><button id="sqBarsMore" title="4 bars longer">+</button></span><span class="unit">bars</span>
+            <button id="sqBounce" title="Render the song to a WAV">Bounce WAV</button>
+          </div>
+          <div id="sqSongWrap" class="sqscroll"><canvas id="sqSong"></canvas></div>
+        </div>
+
+        <div class="seqpanel seqpat">
+          <div class="seqhead">
+            <span id="sqTag" class="tag"></span><h2 id="sqKit"></h2>
+            <span id="sqPats" class="seg" title="This kit's patterns"></span>
+            <button id="sqCopy" title="Copy this pattern to a new one, for a variation">copy</button>
+            <button id="sqDel" title="Delete this pattern">delete</button>
+            <span class="label">Bars</span>
+            <span id="sqLen" class="seg" title="Longer repeats what's there; shorter drops the hits past the end"><button data-b="1">1</button><button data-b="2">2</button><button data-b="4">4</button><button data-b="8">8</button></span>
+            <button id="sqClear" title="Take every hit out of this pattern">clear</button>
+            <label class="vol" title="This kit's level">Level <input id="sqVol" type="range" min="0" max="100"></label>
+          </div>
+          <div id="sqMeta" class="meta sqmeta"></div>
+          <div class="seqbody">
+            <div id="sqGridWrap" class="sqscroll"><canvas id="sqGrid"></canvas></div>
+            <div class="padbank"><div id="sqPads" class="pads"></div></div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
   <footer id="tray">
+    <span id="viewSeg" class="seg viewseg"><button data-v="chop" title="Find and chop samples">Chop</button><button data-v="seq" title="Play the kept kits into patterns and lay out a song">Sequence</button></span>
     <span class="traylabel">Kept</span>
     <div id="kept" class="chips"><span class="none">Nothing kept yet. Open a sample and press K.</span></div>
     <label class="projbpm" title="The tempo samples are stretched to when they're set to stretch or speed and don't have their own">Project
@@ -186,6 +237,12 @@
     <p>Each lane shows where a part plays: bright where it's alone on the record, dim where it's only
       there as a stem. Click a box to open that sample; drag across a lane to grab your own bars.
       Click the waveform to listen from there. Scroll to zoom; shift+scroll or drag the bar under it to move along.</p>
+    <h3>Sequence</h3>
+    <p>Each kept sample is a kit with patterns A, B, C… Press <kbd>R</kbd> (●) to record: one bar of clicks, then play the
+      pads (keys, screen or MIDI) and the pattern loops while you add more. Hits snap to Quantize; click the grid to add
+      or take out a hit. <kbd>Space</kbd> plays every kit's current pattern together, so you can layer them; M and S mute
+      and solo a kit. In the Song, click a bar on a kit's row to put its pattern there; <kbd>P</kbd> plays it, and
+      <b>Bounce WAV</b> renders it. <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes.</p>
     <h3>On your phone</h3>
     <p id="phoneInfo">Open chop.ai on the computer to see how.</p>
     <h3>The sample</h3>
@@ -194,6 +251,7 @@
       Double-click a knob to reset it; hold Shift for fine moves.</p>
   </dialog>
   <script src="app.js"></script>
+  <script src="seq.js"></script>
   <script src="tour.js"></script>
 </body>
 </html>

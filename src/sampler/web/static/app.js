@@ -154,7 +154,7 @@ function songItem(s) {
       row.appendChild(x);
     }
     li.onclick = () => {
-      if (s.state === "ready") { closeLibrary(); openSong(s.name); }
+      if (s.state === "ready") { closeLibrary(); setMode("chop"); openSong(s.name); }
       else if (s.state === "new") analyse(s.name);
     };
     return li;
@@ -1577,12 +1577,14 @@ function renderKept() {
     c.title = k.title;
     c.onclick = async (e) => {
       if (e.target.tagName === "BUTTON") { S.kept.delete(key); saveKept(); renderKept(); if (S.song) drawSong(); if (S.sample) renderEditorChrome(); return; }
+      if (S.mode === "seq") { seqFocus(key); return; }
       if (!S.song || S.song.name !== k.song) await openSong(k.song);
       openSample({ ...k, cuts: [...k.cuts], fx: copyFx(k.fx) }, true);
     };
     el.appendChild(c);
   }
   $("#export").disabled = !S.kept.size;
+  if (typeof seqKeptChanged === "function") seqKeptChanged();
 }
 
 // a kept sample's loop with its effects printed, for the export: the same render the pads play
@@ -1755,6 +1757,7 @@ function onMidi(e) {
     warnedSound = true;          // the browser won't make sound before the page has been clicked
     toast("Click anywhere on the page once, then the pads will sound");
   }
+  if (S.mode === "seq") { if (pad === LOOP_PAD) toggleLoopPlay(); else seqHit(pad, M.vel ? vel / 127 : 1); return; }
   if (pad === LOOP_PAD) toggleLoop();
   else playPad(pad, M.vel ? vel / 127 : 1);
 }
@@ -1830,15 +1833,18 @@ $("#helpDlg").onclick = (e) => { if (e.target === e.currentTarget) e.currentTarg
 
 // ------------------------------------------------------------------ keyboard
 
+const k0 = (e) => e.key.toLowerCase();
 window.addEventListener("keydown", (e) => {
   const el = e.target instanceof Element ? e.target : null;
-  if ((el && el.closest("select, input, textarea")) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (el && el.closest("select, input, textarea")) return;
+  if (k0(e) === "?") { toggleHelp(); return; }
+  if (S.mode === "seq" && seqKey(e)) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
   if (k === " ") e.preventDefault();          // never scroll the page
   if (e.repeat) return;
   if (k === " ") { toggleLoop(); return; }
   if (k === "escape") { if (M.learning) endLearn(); else stopAll(); return; }
-  if (k === "?") { toggleHelp(); return; }
   if (k === "p") { playSong(); return; }
   if (k === "k") { keep(); return; }
   if (k === "l") { toggleLoop(); return; }

@@ -1613,6 +1613,9 @@ async function loadDestinations() {
   } catch (e) { toast(e.message, true); }
 }
 
+$("#chopWavs").checked = localStorage.getItem("chop.chopWavs") === "1";
+$("#chopWavs").onchange = () => localStorage.setItem("chop.chopWavs", $("#chopWavs").checked ? "1" : "0");
+
 $("#export").onclick = async () => {
   const dest = $("#dest").value;
   const bySong = new Map();
@@ -1637,7 +1640,7 @@ $("#export").onclick = async () => {
       }
       const r = await (await api("/api/export", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ song, dest, samples, bundle, bpm: typeof seqBpm === "function" ? +seqBpm().toFixed(2) : 90 }),
+        body: JSON.stringify({ song, dest, samples, bundle, chop_wavs: $("#chopWavs").checked, bpm: typeof seqBpm === "function" ? +seqBpm().toFixed(2) : 90 }),
       })).json();
       count += r.written.length;
       folder = r.folder;

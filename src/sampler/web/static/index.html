@@ -212,7 +212,8 @@
     <span class="traylabel">Kept</span>
     <div id="kept" class="chips"><span class="none">Nothing kept yet. Open a sample and press K.</span></div>
     <label class="projbpm" title="The tempo samples are stretched to when they're set to stretch or speed and don't have their own">Project
-      <input id="projBpm" type="number" min="30" max="300" step="0.1" placeholder="—"> bpm</label>
+      <input id="projBpm" type="number" min="30" max="300" step="0.1" placeholder="—"><span class="unit"> bpm</span></label>
+    <label class="chopwavs" title="Also save each chop as its own WAV, in a chops folder inside the kit, with Tune printed in. For samplers that don't load MPC programs"><input id="chopWavs" type="checkbox"> <span class="unit">chop </span>WAVs</label>
     <select id="dest" title="Where the kits go"></select>
     <button id="export" class="primary" disabled>Export kits</button>
   </footer>
@@ -255,7 +256,8 @@
     <h3>The sample</h3>
     <p>Drag a chop line to move it; click a chop to hear it. Effects are printed into the export,
       in the order of the chain: drag a module by its name to move it, click the name to switch it on or off.
-      Double-click a knob to reset it; hold Shift for fine moves.</p>
+      Double-click a knob to reset it; hold Shift for fine moves. Tick <b>chop WAVs</b> by Export kits to also get
+      every chop as its own WAV, Tune printed in, in a <i>chops</i> folder inside the kit.</p>
   </dialog>
   <script src="app.js"></script>
   <dialog id="recDlg" class="recdlg">

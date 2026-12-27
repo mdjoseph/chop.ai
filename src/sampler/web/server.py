@@ -393,6 +393,7 @@ class ExportIn(BaseModel):
     samples: list[SampleIn]
     bundle: str | None = None   # dest "download": the kits of one export, zipped for the phone after
     bpm: float = Field(default=90, ge=30, le=300)   # the sequencer's tempo, for the patterns' MIDI files
+    chop_wavs: bool = False   # each chop as its own WAV too
 
 
 def _home_label(p: Path) -> str:
@@ -514,7 +515,7 @@ def export_kits(req: ExportIn):
         for old in d.glob(f"{glob.escape(s.name)} *"):  # an earlier export of the same sample
             if old.is_dir():
                 shutil.rmtree(old)
-        write_sample(folder, f"{short}-{s.name}", loop, {len(regions): regions}, s.tune)
+        write_sample(folder, f"{short}-{s.name}", loop, {len(regions): regions}, s.tune, req.chop_wavs)
         for pat in s.patterns:
             if pat.notes:
                 data = midi.pattern_midi(f"{s.name} {pat.name}", req.bpm, pat.bars, [n.hit() for n in pat.notes])

@@ -98,10 +98,11 @@ const TOUR = [
       to take it out; click the bar numbers to set where it plays from. <b>M</b> and <b>S</b> mute and solo a kit.
       <b>Bounce WAV</b> renders the song; <b>MIDI</b> saves it for the MPC, a track per kit.`,
     hint: `<kbd>P</kbd> plays the song.` },
-  { sel: [".projbpm", "#dest", "#export"], title: "Export kits",
+  { sel: [".projbpm", ".chopwavs", "#dest", "#export"], title: "Export kits",
     body: `<b>Project</b> is the tempo samples set to stretch or speed follow, and the sequencer's tempo. Pick where the kits go, then
       <b>Export kits</b>: each sample gets a folder with its loop WAV and a drum program, chops on A01 onwards and
-      the whole loop on the next bank, plus its sequencer patterns as MIDI files on the same pads. Load the folder on the MPC.` },
+      the whole loop on the next bank, plus its sequencer patterns as MIDI files on the same pads. Load the folder on the MPC.
+      Tick <b>chop WAVs</b> to also get every chop as its own WAV, for other samplers.` },
   { sel: ["#helpBtn", "#helpBtn2"], title: "That's it",
     body: `The <b>?</b> button lists every key, and you can take this tour again from there.` },
 ];
@@ -234,7 +235,15 @@ function placeTour() {
       { ok: vw - r.r - gap - m >= cw, x: r.r + gap, y: cy - ch / 2 },     // right
       { ok: r.l - gap - m >= cw, x: r.l - gap - cw, y: cy - ch / 2 },     // left
     ];
-    const s = spots.find((p) => p.ok) || { x: vw - cw - m, y: vh - ch - m };   // nowhere free: a corner
+    let s = spots.find((p) => p.ok);
+    if (!s) {
+      // nowhere free: a corner, unless that covers the target (a tall one, like the library in
+      // the phone's drawer). Then light up only its top and put the card under that.
+      s = { x: vw - cw - m, y: vh - ch - m };
+      const covers = s.x < r.r && s.x + cw > r.l && s.y < r.b && s.y + ch > r.t;
+      const cut = vh - ch - gap - m;
+      if (covers && cut - r.t >= 80) { r.b = cut; s = { x: cx - cw / 2, y: cut + gap }; }
+    }
     x = s.x; y = s.y;
   }
   x = Math.max(m, Math.min(vw - cw - m, x));

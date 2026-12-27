@@ -49,6 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-zero", dest="zero", action="store_false",
                     help="don't move cuts back to where the audio is at 0 (by default every pad starts "
                          "on silence, up to 10 ms early, so it can't click)")
+    ap.add_argument("--chop-wavs", action="store_true",
+                    help="also write each chop as its own WAV, in a chops folder next to the kit")
     ap.add_argument("-n", "--top", type=int, default=4, help="how many of each kind to keep (default 4)")
     ap.add_argument("-s", "--source", choices=["auto", "mix", "stem"], default="auto",
                     help="auto: off the record when the part plays alone, otherwise from the separated stem")
@@ -76,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             t = analyze(song, args.cache)
             picks = find(t, args.kinds, args.max_bars, args.top, args.source, args.min_bars)
-            d = export(t, picks, args.out, args.chops, args.mode, args.zero)
+            d = export(t, picks, args.out, args.chops, args.mode, args.zero, args.chop_wavs)
         except Exception as e:  # keep going through the rest of the batch
             log(f"  failed: {e}")
             failed += 1

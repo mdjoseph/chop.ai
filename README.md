@@ -63,6 +63,7 @@ chop *.mp3                                        # a whole folder
     <song>-brk1-loop.wav        the whole loop, starts just ahead of the first hit
     <song>-brk1-8.xpm           MPC drum kit: chops on A01-A08, whole loop on B01
     <song>-brk1-pattern-A.mid   the sequencer's patterns for this kit, if it has any (web app)
+    chops/<song>-brk1-01.wav    each chop as its own WAV, if you ask for them (below)
   mel1 2bar 92bpm stem/
   mel2 4bar 92bpm mix fx/       effects printed in (web app)
   bas1 ...
@@ -225,6 +226,9 @@ the file and its analysis (exported kits stay).
   sample, with your chops, tuning and effects, to `~/Music/chops` or a mounted drive (`<drive>/Chops`).
   Nothing is written to a drive unless you pick it and press Export. The tray is saved in the
   browser, so it survives reloads and restarts; exporting a sample again replaces its old folder.
+  Tick **chop WAVs** to also get every chop as its own WAV in a `chops` folder inside the kit,
+  numbered like the pads, with Tune printed in: for an SP, a DAW, or anything that doesn't load
+  MPC programs. (`chop --chop-wavs` does the same from the command line.)
 - The page reopens the last song you had open.
 
 ### Sequence

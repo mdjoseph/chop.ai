@@ -140,24 +140,48 @@ def render_loop(t: Track, start: int, end: int, source: str, zero: bool = False)
     return loop, beat_samples
 
 
+def tuned(x: np.ndarray, tune: float) -> np.ndarray:
+    """x repitched like a turntable: up is faster and higher, down slower and lower."""
+    if not tune:
+        return x
+    import soxr
+    y = soxr.resample(np.ascontiguousarray(x.T), SR, SR / 2 ** (tune / 12), quality="VHQ")
+    return np.ascontiguousarray(y.T if y.ndim > 1 else y[None], dtype=np.float32)
+
+
 def write_sample(folder: Path, base: str, loop: np.ndarray, chop_sets: dict[int, list[tuple[int, int]]],
-                 tune: float = 0.0) -> None:
+                 tune: float = 0.0, chop_wavs: bool = False) -> None:
     """One sample folder: the loop WAV and a drum kit per chop count, all on that WAV.
     Pads A01.. play the chops as regions of it, the first pad of the next bank (B01 for up to
-    16 chops) plays the whole loop. tune: semitones, set as pad tune on the MPC."""
+    16 chops) plays the whole loop. tune: semitones, set as pad tune on the MPC.
+    chop_wavs: also each chop as its own WAV, in chops/ (chops 8/, chops 16/ for several
+    counts), with the tune printed in, for samplers that don't read MPC programs."""
     if folder.exists():
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
     loop_name = f"{base}-loop"
+    # the chop files at the loop's level: if anything would clip, everything is turned down by
+    # the same amount (audio.write alone would scale each file by its own peak)
+    pieces = {n: [tuned(loop[:, a:b], tune) for a, b in regions] for n, regions in chop_sets.items()} if chop_wavs else {}
+    peak = max([float(np.abs(loop).max()) if loop.size else 0.0]
+               + [float(np.abs(c).max()) for cs in pieces.values() for c in cs if c.size])
+    if peak > 0.999:
+        loop = loop * (0.999 / peak)
+        pieces = {n: [c * (0.999 / peak) for c in cs] for n, cs in pieces.items()}
     audio.write(folder / f"{loop_name}.wav", loop)
     for n, regions in chop_sets.items():
         pads: dict[int, tuple[str, tuple[int, int] | None]] = {i: (loop_name, r) for i, r in enumerate(regions, 1)}
         pads[(len(regions) - 1) // 16 * 16 + 17] = (loop_name, None)
         write_drum_program(folder / f"{base}-{n}.xpm", f"{base}-{n}", pads, tune)
+        if chop_wavs:
+            sub = folder / ("chops" if len(chop_sets) == 1 else f"chops {n}")
+            sub.mkdir()
+            for i, c in enumerate(pieces[n], 1):
+                audio.write(sub / f"{base}-{i:02d}.wav", c)
 
 
 def export(t: Track, picks: list[Pick], out_root: Path, chop_counts: list[int] | None, mode: str,
-           zero: bool = True) -> Path:
+           zero: bool = True, chop_wavs: bool = False) -> Path:
     d = song_dir(out_root, t)
     short = slug(t.path.stem)
     lines = [
@@ -175,7 +199,7 @@ def export(t: Track, picks: list[Pick], out_root: Path, chop_counts: list[int] |
         bpm = pick_bpm(t, p)
         loop, beat_samples = render_loop(t, p.start, p.end, source_of(p), zero)
         chop_sets = {n: chopper.chop(loop, beat_samples, n, mode, zero) for n in chop_counts or [auto_chops(p.kind, p.n_beats)]}
-        write_sample(d / f"{name} {p.bars}bar {bpm:.0f}bpm {p.source}", f"{short}-{name}", loop, chop_sets)
+        write_sample(d / f"{name} {p.bars}bar {bpm:.0f}bpm {p.source}", f"{short}-{name}", loop, chop_sets, chop_wavs=chop_wavs)
 
         lines.append(
             f"{name:<8}{p.bars:>5}{bpm:>7.1f}  {_ts(t.beats[p.start]):<10}{p.source:<6}"

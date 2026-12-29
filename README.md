@@ -8,7 +8,7 @@ that runs on your own computer (`chop-ui`).
 
 ## Install
 
-From source: Linux or Windows, with [uv](https://docs.astral.sh/uv/). ffmpeg is used if installed,
+From source: Linux, Windows or an Apple Silicon Mac, with [uv](https://docs.astral.sh/uv/). ffmpeg is used if installed,
 otherwise a bundled copy.
 
 ```
@@ -43,6 +43,25 @@ The `.exe` is built by GitHub on Windows (`.github/workflows/windows.yml`, from
 `packaging/chop.spec`), which also analyses, chops and exports a test song with it
 (`tools/smoke_test.py`) and updates itself from a fake release (`tools/update_test.py`) before
 keeping it.
+
+### Mac
+
+For Apple Silicon Macs (M1 or newer) on macOS 14 Sonoma or newer; PyTorch no longer builds for
+Intel Macs. Download `chop.ai-mac.zip` from the [releases](https://github.com/mdjoseph/chop.ai/releases)
+page, unzip it if Safari hasn't, drag **chop.ai** into **Applications** and open it. It has no
+window: it lives in the menu bar as **chop**, opens the app in the browser, and the menu has
+**Open chop.ai**, **Show log** and **Quit chop.ai**.
+
+The app isn't signed with an Apple Developer ID, so the first time macOS says it can't check it
+for malicious software, or that it "Not Opened". Click **Done**, then go to **System Settings >
+Privacy & Security**, scroll down to the message about chop.ai and click **Open Anyway**. You
+only do this once. (Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/chop.ai.app`.)
+
+Songs go in `Music/chop-library`, kits in `Music/chops`, and an MPC drive or SD card mounted in
+Finder shows up as an export destination. Updates work as on Windows, once chop.ai is in
+Applications (macOS runs apps opened straight from Downloads from a locked copy, which can't
+replace itself). The Mac app is built by GitHub on a Mac (`.github/workflows/mac.yml`), with the
+same test song and update test.
 
 ## Command line
 

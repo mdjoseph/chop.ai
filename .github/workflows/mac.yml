@@ -1,0 +1,82 @@
+# Builds the Mac app (chop.ai.app, Apple Silicon, macOS 14 or newer), checks that it really works
+# by analysing, chopping and exporting a test song with it and by updating itself, and keeps it:
+#   - every run: under the run's "Artifacts" (signed-in GitHub users can download it)
+#   - a pushed tag like v0.1.0: attached to the GitHub release as chop.ai-mac.zip, with its
+#     SHA-256 (chop.ai-mac.zip.sha256), which the app checks when it updates itself
+# It isn't signed with an Apple Developer ID (only ad hoc), so the first open needs
+# System Settings > Privacy & Security > Open Anyway; see the README.
+name: Mac app
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to attach the app to a release
+
+jobs:
+  build:
+    runs-on: macos-15   # Apple Silicon
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install (the versions in uv.lock)
+        run: uv sync --frozen --group build
+
+      - name: Stamp the version (a release build updates itself from the GitHub releases)
+        run: |
+          tag=""
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tag="$GITHUB_REF_NAME"; fi
+          echo "RELEASE = '$tag'" > src/sampler/_build.py
+          echo "CHOP_VERSION=$tag" >> "$GITHUB_ENV"
+          cat src/sampler/_build.py
+
+      - name: Build chop.ai.app
+        working-directory: packaging
+        run: uv run --frozen pyinstaller chop.spec --noconfirm
+
+      - name: Sign it (ad hoc, which Apple Silicon needs to run it at all)
+        run: |
+          codesign --force --deep --sign - packaging/dist/chop.ai.app
+          codesign --verify --deep --strict packaging/dist/chop.ai.app
+          du -sh packaging/dist/chop.ai.app
+
+      - name: Try it on a test song
+        run: python tools/smoke_test.py packaging/dist/chop.ai.app/Contents/MacOS/chop.ai "$RUNNER_TEMP/smoke"
+
+      - name: Try updating it (a fake release, the same app)
+        run: python tools/update_test.py packaging/dist/chop.ai.app "$RUNNER_TEMP/update"
+
+      - name: The app's log
+        if: always()
+        run: cat ~/Library/Logs/chop.ai.log || true
+
+      - name: Zip it
+        run: ditto -c -k --keepParent packaging/dist/chop.ai.app packaging/dist/chop.ai-mac.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chop.ai-mac
+          path: packaging/dist/chop.ai-mac.zip
+          retention-days: 30
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the Windows build may be making the same release at the same moment
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "chop.ai $GITHUB_REF_NAME" \
+            --notes "Windows: download chop.ai.exe and double-click it. Mac (Apple Silicon, macOS 14 or newer): download chop.ai-mac.zip, move chop.ai to Applications and open it. See the README for details." \
+            || gh release view "$GITHUB_REF_NAME" >/dev/null
+          gh release upload "$GITHUB_REF_NAME" packaging/dist/chop.ai-mac.zip --clobber
+          # the checksum goes up last: the app only offers a release that has both files
+          (cd packaging/dist && shasum -a 256 chop.ai-mac.zip > chop.ai-mac.zip.sha256 && cat chop.ai-mac.zip.sha256)
+          gh release upload "$GITHUB_REF_NAME" packaging/dist/chop.ai-mac.zip.sha256 --clobber

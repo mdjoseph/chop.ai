@@ -19,6 +19,7 @@ import re
 import secrets
 import shutil
 import socket
+import sys
 import tempfile
 import threading
 import time
@@ -421,8 +422,17 @@ def _drives() -> list[tuple[str, Path]]:
                 k32.GetVolumeInformationW(root, buf, 261, None, None, None, None, 0)
                 out.append((f"{buf.value or 'USB'} ({letter}:)", Path(root)))
         return out
-    media = Path("/run/media") / os.environ.get("USER", "")
-    return [(m.name, m) for m in sorted(media.iterdir())] if media.is_dir() else []
+    if sys.platform == "darwin":
+        # everything mounted in /Volumes except the Mac's own disk (a link to /) and system ones
+        vols = Path("/Volumes")
+        return [(v.name, v) for v in sorted(vols.iterdir()) if not v.name.startswith(".") and v.resolve() != Path("/")
+                and os.path.ismount(v) and not v.name.startswith("com.apple")] if vols.is_dir() else []
+    user = os.environ.get("USER", "")
+    out = []
+    for media in (Path("/run/media") / user, Path("/media") / user):   # Fedora and others; Ubuntu
+        if media.is_dir():
+            out += [(m.name, m) for m in sorted(media.iterdir()) if os.path.ismount(m)]
+    return out
 
 
 def _destinations() -> list[dict]:
@@ -640,7 +650,7 @@ def download(bundle: str):
                         background=BackgroundTask(lambda: os.remove(z)))
 
 
-# ------------------------------------------------------------------ updates (the Windows app)
+# ------------------------------------------------------------------ updates (the Windows and Mac apps)
 
 @app.get("/api/update")
 def update_status():
@@ -700,7 +710,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=cfg.out, help="where kits go (default ~/Music/chops)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
-    ap.add_argument("--no-update-check", action="store_true", help="don't look for a newer chop.ai (Windows app)")
+    ap.add_argument("--no-update-check", action="store_true", help="don't look for a newer chop.ai (the Windows and Mac apps)")
     ap.add_argument("--phone", action="store_true", default=os.environ.get("CHOP_PHONE") == "1",
                     help="let a phone on the home network use it too, with a PIN")
     ap.add_argument("--after-update", type=int, help=argparse.SUPPRESS)   # pid of the app this one replaces

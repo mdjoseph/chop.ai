@@ -56,8 +56,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # the Mac build may be making the same release at the same moment
           gh release view $env:GITHUB_REF_NAME 2>$null
-          if ($LASTEXITCODE -ne 0) { gh release create $env:GITHUB_REF_NAME --title "chop.ai $env:GITHUB_REF_NAME" --notes "Windows app: download chop.ai.exe and double-click it. See the README for details." }
+          if ($LASTEXITCODE -ne 0) { gh release create $env:GITHUB_REF_NAME --title "chop.ai $env:GITHUB_REF_NAME" --notes "Windows: download chop.ai.exe and double-click it. Mac (Apple Silicon, macOS 14 or newer): download chop.ai-mac.zip, move chop.ai to Applications and open it. See the README for details." }
+          if ($LASTEXITCODE -ne 0) { gh release view $env:GITHUB_REF_NAME }
           gh release upload $env:GITHUB_REF_NAME packaging/dist/chop.ai.exe --clobber
           # the checksum goes up last: the app only offers a release that has both files
           $h = (Get-FileHash packaging/dist/chop.ai.exe -Algorithm SHA256).Hash.ToLower()

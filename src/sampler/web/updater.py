@@ -1,10 +1,16 @@
-"""Updates for the Windows app (chop.ai.exe), from the GitHub releases.
+"""Updates for the Windows and Mac apps, from the GitHub releases.
 
 At start-up the app asks GitHub for the latest release, once. If it's newer, the page offers to
-update: the new chop.ai.exe is downloaded next to the running one and checked against the
-checksum the release build published with it. Restarting then swaps the files and starts the
-new one. Windows won't let a running program be overwritten, but it does let it be renamed,
-so the old one becomes chop.ai.old.exe and the new one deletes it once the old one has quit.
+update: the new app is downloaded next to the running one and checked against the checksum the
+release build published with it. Restarting then swaps it in and starts the new one; the old one
+is renamed (chop.ai.old.exe, chop.ai.old.app) and the new one deletes it once the old has quit.
+
+- Windows: chop.ai.exe. Windows won't let a running program be overwritten, but it does let it
+  be renamed.
+- Mac: chop.ai-mac.zip holds chop.ai.app, unpacked with ditto (which keeps the bundle's links
+  and signature) into chop.ai.app.download/ first. An app macOS runs from a quarantine copy
+  ("App Translocation": opened straight from Downloads, never moved) can't replace itself;
+  it's asked to be moved to Applications first.
 
 Only a release build knows its version (the build writes sampler/_build.py), so a build from
 source, or one made off a branch, never updates itself. `--no-update-check` (or the environment
@@ -21,6 +27,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -29,7 +36,8 @@ import urllib.request
 from pathlib import Path
 
 API = os.environ.get("CHOP_UPDATE_API", "https://api.github.com/repos/mdjoseph/chop.ai/releases/latest")
-ASSET = "chop.ai.exe"
+MAC = sys.platform == "darwin"
+ASSET = "chop.ai-mac.zip" if MAC else "chop.ai.exe"
 SUM = ASSET + ".sha256"
 HEADERS = {"User-Agent": "chop.ai-updater", "Accept": "application/vnd.github+json"}
 
@@ -61,8 +69,30 @@ def exe() -> Path | None:
     test = os.environ.get("CHOP_UPDATE_TEST_EXE")
     if test:
         return Path(test).resolve()
-    if getattr(sys, "frozen", False) and sys.platform == "win32":
-        return Path(sys.executable).resolve()
+    if getattr(sys, "frozen", False):
+        if sys.platform == "win32":
+            return Path(sys.executable).resolve()
+        if MAC:   # .../chop.ai.app/Contents/MacOS/chop.ai
+            bundle = Path(sys.executable).resolve().parents[2]
+            return bundle if bundle.suffix == ".app" else None
+    return None
+
+
+def _bundle(app: Path) -> bool:
+    return app.suffix == ".app"
+
+
+def _program(app: Path) -> Path:
+    """What to start: the file itself, or the program inside a Mac app."""
+    return app / "Contents" / "MacOS" / app.stem if _bundle(app) else app
+
+
+def _blocked(app: Path) -> str | None:
+    """Why this app can't replace itself, if it can't."""
+    if "/AppTranslocation/" in str(app):
+        return "Move chop.ai to your Applications folder, open it from there, then update"
+    if not os.access(app.parent, os.W_OK):
+        return f"chop.ai can't write to {app.parent}; download the update from the release page instead"
     return None
 
 
@@ -71,7 +101,19 @@ def enabled() -> bool:
 
 
 def _download_path(app: Path) -> Path:
+    """Where the new app is put together: the new .exe itself, or a folder holding the new .app."""
     return app.with_name(app.name + ".download")
+
+
+def _zip_path(app: Path) -> Path:
+    return app.with_name(app.name + ".download.zip")
+
+
+def _remove(p: Path) -> None:
+    if p.is_dir() and not p.is_symlink():
+        shutil.rmtree(p)
+    elif p.exists() or p.is_symlink():
+        p.unlink()
 
 
 def _old_path(app: Path) -> Path:
@@ -103,14 +145,14 @@ def start() -> None:
 def _tidy(app: Path) -> None:
     # the old app may take a moment to quit and let go of its file
     for _ in range(90):
-        leftovers = [p for p in (_old_path(app), _download_path(app)) if p.exists()]
+        leftovers = [p for p in (_old_path(app), _download_path(app), _zip_path(app)) if p.exists()]
         if not leftovers:
             return
         for p in leftovers:
-            if p == _download_path(app) and _state["state"] in ("downloading", "ready"):
+            if p != _old_path(app) and _state["state"] in ("downloading", "ready"):
                 continue
             try:
-                p.unlink()
+                _remove(p)
             except OSError:
                 pass
         time.sleep(1)
@@ -131,12 +173,23 @@ def wait_for_exit(pid: int, timeout: float = 30) -> None:
     while time.time() < end:
         try:
             os.kill(pid, 0)
-            with open(f"/proc/{pid}/stat") as f:   # quit but not yet reaped by its parent: gone too
-                if f.read().rsplit(")", 1)[-1].split()[0] == "Z":
-                    return
         except OSError:
             return
+        if _zombie(pid):   # quit but not yet reaped by its parent: gone too
+            return
         time.sleep(0.2)
+
+
+def _zombie(pid: int) -> bool:
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[-1].split()[0] == "Z"
+    except OSError:   # no /proc (a Mac)
+        try:
+            return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True,
+                                  timeout=5).stdout.strip().startswith("Z")
+        except (OSError, subprocess.SubprocessError):
+            return False
 
 
 # ------------------------------------------------------------------ check, download, restart
@@ -164,6 +217,10 @@ def download() -> None:
             return
         if not (_state["available"] and enabled()):
             raise RuntimeError("there's no update to download")
+        why = _blocked(exe())
+        if why:
+            _state.update(state="error", error=why)
+            raise RuntimeError(why)
         _state.update(state="downloading", fraction=0.0, error=None)
     threading.Thread(target=_download, daemon=True).start()
 
@@ -174,7 +231,7 @@ def _get(url: str):
 
 def _download() -> None:
     app = exe()
-    dest = _download_path(app)
+    dest = _zip_path(app) if _bundle(app) else _download_path(app)
     try:
         with _get(_assets[SUM]["browser_download_url"]) as r:
             want = r.read().decode("ascii", "replace").split()[0].lower()
@@ -192,15 +249,31 @@ def _download() -> None:
                     _set(fraction=round(min(got / size, 1.0), 3))
         if h.hexdigest() != want:
             raise RuntimeError("the download doesn't match the release's checksum")
-        if sys.platform != "win32":
+        if _bundle(app):
+            _unpack(dest, _download_path(app), app.name)
+            dest.unlink()
+        elif sys.platform != "win32":
             dest.chmod(0o755)
         _set(state="ready", fraction=1.0)
     except Exception as e:
-        try:
-            dest.unlink()
-        except OSError:
-            pass
+        for p in (dest, _download_path(app)):
+            try:
+                _remove(p)
+            except OSError:
+                pass
         _set(state="error", error=f"update failed: {e}")
+
+
+def _unpack(zip_file: Path, into: Path, name: str) -> None:
+    """The release's zip holds one chop.ai.app: unpack it with ditto, as Finder would."""
+    _remove(into)
+    r = subprocess.run(["ditto", "-x", "-k", str(zip_file), str(into)], capture_output=True, text=True, timeout=600)
+    if r.returncode:
+        raise RuntimeError(f"couldn't unpack it: {r.stderr.strip() or r.returncode}")
+    if not _program(into / name).is_file():
+        raise RuntimeError(f"the download has no {name} in it")
+    # downloaded by the app itself, it isn't quarantined; make sure, so it opens without asking
+    subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(into)], capture_output=True, timeout=120)
 
 
 def _retry(f, tries: int = 20) -> None:
@@ -222,15 +295,19 @@ def restart() -> None:
             raise RuntimeError("the update isn't downloaded yet")
         _state["state"] = "restarting"
     new, old = _download_path(app), _old_path(app)
+    if _bundle(app):
+        new = new / app.name
     try:
         if old.exists():
-            _retry(old.unlink)   # left over from an earlier update
+            _retry(lambda: _remove(old))   # left over from an earlier update
         _retry(lambda: app.rename(old))
         try:
             _retry(lambda: new.rename(app))
         except OSError:
             _retry(lambda: old.rename(app))
             raise
+        if _bundle(app):
+            _remove(_download_path(app))   # the folder it came in, empty now
     except OSError as e:
         _set(state="error", error=f"couldn't replace {app.name} ({e}); download it from the release page instead")
         raise RuntimeError(_state["error"]) from e
@@ -250,7 +327,7 @@ def restart() -> None:
            if not k.startswith("_PYI_") and k not in ("_MEIPASS2", "CHOP_UPDATE_TEST_VERSION")}
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"   # a fresh app, not a child of this one
     flags = subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0
-    subprocess.Popen([str(app), *args], env=env, creationflags=flags, cwd=str(app.parent),
+    subprocess.Popen([str(_program(app)), *args], env=env, creationflags=flags, cwd=str(app.parent),
                      stdin=subprocess.DEVNULL, start_new_session=sys.platform != "win32")
     # answer the page first, then go
     threading.Thread(target=lambda: (time.sleep(0.5), os._exit(0)), daemon=True).start()
